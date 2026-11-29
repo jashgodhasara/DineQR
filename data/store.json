@@ -1,0 +1,780 @@
+{
+  "settings": {
+    "name": "Hotel Annpurna",
+    "tagline": "Authentic Tandoor & Indo-Chinese Kitchen",
+    "address": "Royal Garden Park, Jainamore, Bokaro",
+    "phone": "+91 98351 00290",
+    "gstin": "20AAACH7409R1Z4",
+    "gstRate": 0,
+    "upiId": "hotelannpurna@okaxis",
+    "upiName": "Hotel Annpurna",
+    "currencySymbol": "₹",
+    "heroImage": "/src/assets/images/hero_indian_feast_1795886480262.jpg",
+    "whatsappNumber": "919835100290",
+    "qrMode": "menu",
+    "publicAppUrl": ""
+  },
+  "tables": [
+    {
+      "id": "table-1",
+      "number": 1,
+      "name": "Table 1",
+      "zone": "dining",
+      "capacity": 4,
+      "baseCharge": 0,
+      "status": "occupied",
+      "pin": "957",
+      "sessionStartedAt": "2026-11-28T17:52:28.890Z"
+    },
+    {
+      "id": "table-2",
+      "number": 2,
+      "name": "Table 2",
+      "zone": "dining",
+      "capacity": 4,
+      "baseCharge": 0,
+      "status": "occupied",
+      "pin": "355",
+      "sessionStartedAt": "2026-11-28T17:34:04.586Z",
+      "customerName": "Walk-in Guest"
+    },
+    {
+      "id": "table-3",
+      "number": 3,
+      "name": "Table 3",
+      "zone": "dining",
+      "capacity": 4,
+      "baseCharge": 0,
+      "status": "new_order",
+      "pin": "228",
+      "sessionStartedAt": "2026-11-28T17:36:50.338Z",
+      "customerName": "jash",
+      "customerPhone": "6353121608"
+    },
+    {
+      "id": "table-4",
+      "number": 4,
+      "name": "Table 4",
+      "zone": "dining",
+      "capacity": 4,
+      "baseCharge": 0,
+      "status": "occupied",
+      "pin": "482",
+      "sessionStartedAt": "2026-11-28T16:56:38.378Z",
+      "customerName": "Priya Sharma",
+      "customerPhone": "9820144510"
+    },
+    {
+      "id": "table-5",
+      "number": 5,
+      "name": "Table 5",
+      "zone": "dining",
+      "capacity": 6,
+      "baseCharge": 0,
+      "status": "available",
+      "pin": null,
+      "sessionStartedAt": null
+    },
+    {
+      "id": "table-6",
+      "number": 6,
+      "name": "Table 6",
+      "zone": "dining",
+      "capacity": 6,
+      "baseCharge": 0,
+      "status": "available",
+      "pin": null,
+      "sessionStartedAt": null
+    },
+    {
+      "id": "table-7",
+      "number": 7,
+      "name": "Table 7",
+      "zone": "dining",
+      "capacity": 6,
+      "baseCharge": 0,
+      "status": "available",
+      "pin": null,
+      "sessionStartedAt": null
+    },
+    {
+      "id": "table-8",
+      "number": 8,
+      "name": "Table 8",
+      "zone": "dining",
+      "capacity": 6,
+      "baseCharge": 0,
+      "status": "available",
+      "pin": null,
+      "sessionStartedAt": null
+    },
+    {
+      "id": "table-9",
+      "number": 9,
+      "name": "Table 9",
+      "zone": "dining",
+      "capacity": 8,
+      "baseCharge": 0,
+      "status": "available",
+      "pin": null,
+      "sessionStartedAt": null
+    },
+    {
+      "id": "table-10",
+      "number": 10,
+      "name": "Table 10",
+      "zone": "dining",
+      "capacity": 8,
+      "baseCharge": 0,
+      "status": "available",
+      "pin": null,
+      "sessionStartedAt": null
+    },
+    {
+      "id": "lounge-1",
+      "number": 11,
+      "name": "Lounge Room",
+      "zone": "lounge",
+      "capacity": 12,
+      "baseCharge": 1000,
+      "status": "occupied",
+      "pin": "990",
+      "sessionStartedAt": "2026-11-28T17:52:23.358Z"
+    },
+    {
+      "id": "lounge-2",
+      "number": 12,
+      "name": "Royal Boardroom",
+      "zone": "lounge",
+      "capacity": 16,
+      "baseCharge": 1500,
+      "status": "available",
+      "pin": null,
+      "sessionStartedAt": null
+    }
+  ],
+  "menu": [
+    {
+      "id": "item-roti",
+      "name": "Tandoori Roti",
+      "category": "Tandoor Se",
+      "price": 15,
+      "isVeg": true,
+      "isChefSpecial": false,
+      "inStock": true,
+      "description": "Whole wheat flatbread roasted crisp in a charcoal clay tandoor.",
+      "image": "/src/assets/images/dish_tandoori_roti_1795886480986.jpg"
+    },
+    {
+      "id": "item-butter-roti",
+      "name": "Butter Roti",
+      "category": "Tandoor Se",
+      "price": 20,
+      "isVeg": true,
+      "isChefSpecial": false,
+      "inStock": true,
+      "description": "Char-kissed clay oven roti brushed generously with melted butter.",
+      "image": "/src/assets/images/dish_tandoori_roti_1795886480986.jpg"
+    },
+    {
+      "id": "item-garlic-naan",
+      "name": "Garlic Butter Naan",
+      "category": "Tandoor Se",
+      "price": 55,
+      "isVeg": true,
+      "isChefSpecial": true,
+      "inStock": true,
+      "description": "Leavened soft naan topped with roasted garlic slivers and fresh coriander.",
+      "image": "/src/assets/images/dish_tandoori_roti_1795886480986.jpg"
+    },
+    {
+      "id": "item-paneer-tikka",
+      "name": "Smoky Paneer Tikka",
+      "category": "Tandoor Se",
+      "price": 240,
+      "isVeg": true,
+      "isChefSpecial": true,
+      "inStock": true,
+      "description": "Cottage cheese cubes marinated in hung curd and Kashmiri chilli, served with mint chutney.",
+      "image": "/src/assets/images/dish_paneer_tikka_1795886484365.jpg"
+    },
+    {
+      "id": "item-baby-corn",
+      "name": "Crispy Baby Corn Chilli",
+      "category": "Chinese Special",
+      "price": 180,
+      "isVeg": true,
+      "isChefSpecial": true,
+      "inStock": true,
+      "description": "Golden-fried baby corn tossed in glossy chilli-garlic wok sauce with bell peppers.",
+      "image": "/src/assets/images/dish_baby_corn_chilli_1795886481471.jpg"
+    },
+    {
+      "id": "item-chilli-mushroom",
+      "name": "Crispy Chilli Mushroom",
+      "category": "Chinese Special",
+      "price": 200,
+      "isVeg": true,
+      "isChefSpecial": false,
+      "inStock": true,
+      "description": "Button mushrooms wok-tossed with dark soy, cracked pepper, and spring onions.",
+      "image": "/src/assets/images/dish_chilli_mushroom_1795886481476.jpg"
+    },
+    {
+      "id": "item-hakka-noodles",
+      "name": "Veg Hakka Noodles",
+      "category": "Chinese Special",
+      "price": 160,
+      "isVeg": true,
+      "isChefSpecial": false,
+      "inStock": true,
+      "description": "Wok-seared street-style noodles with julienned vegetables and toasted sesame."
+    },
+    {
+      "id": "item-paneer-butter-masala",
+      "name": "Paneer Butter Masala",
+      "category": "Main Course",
+      "price": 250,
+      "isVeg": true,
+      "isChefSpecial": true,
+      "inStock": true,
+      "description": "Velvety tomato-cashew makhani gravy simmered with soft malai paneer and fenugreek.",
+      "image": "/src/assets/images/dish_paneer_tikka_1795886484365.jpg"
+    },
+    {
+      "id": "item-dal-makhani",
+      "name": "Slow-Simmered Dal Makhani",
+      "category": "Main Course",
+      "price": 210,
+      "isVeg": true,
+      "isChefSpecial": false,
+      "inStock": true,
+      "description": "Overnight slow-cooked black lentils finished with white butter and cream."
+    },
+    {
+      "id": "item-kadhai-chicken",
+      "name": "Kadhai Chicken",
+      "category": "Main Course",
+      "price": 290,
+      "isVeg": false,
+      "isChefSpecial": true,
+      "inStock": true,
+      "description": "Succulent chicken cooked with freshly pounded coriander seeds and bell peppers."
+    },
+    {
+      "id": "item-veg-biryani",
+      "name": "Royal Handi Dum Biryani",
+      "category": "Biryani & Rice",
+      "price": 230,
+      "isVeg": true,
+      "isChefSpecial": true,
+      "inStock": true,
+      "description": "Saffron-infused basmati rice slow-sealed in a clay handi, served with burhani raita.",
+      "image": "/src/assets/images/dish_royal_biryani_1795886484185.jpg"
+    },
+    {
+      "id": "item-chicken-biryani",
+      "name": "Hyderabadi Chicken Biryani",
+      "category": "Biryani & Rice",
+      "price": 280,
+      "isVeg": false,
+      "isChefSpecial": true,
+      "inStock": true,
+      "description": "Aromatic long-grain rice layered with spiced chicken, caramelized onions, and mint.",
+      "image": "/src/assets/images/dish_royal_biryani_1795886484185.jpg"
+    },
+    {
+      "id": "item-fresh-lime",
+      "name": "Fresh Lime Soda",
+      "category": "Beverages",
+      "price": 60,
+      "isVeg": true,
+      "isChefSpecial": false,
+      "inStock": true,
+      "description": "Chilled sweet & salted sparkling lime cooler with black salt."
+    },
+    {
+      "id": "item-masala-chaas",
+      "name": "Spiced Masala Chaas",
+      "category": "Beverages",
+      "price": 55,
+      "isVeg": true,
+      "isChefSpecial": false,
+      "inStock": true,
+      "description": "Churned buttermilk tempered with roasted cumin, mint, and ginger."
+    }
+  ],
+  "orders": [
+    {
+      "id": "ord-1795888184415-990",
+      "orderNumber": "KOT-1010",
+      "tableId": "table-1",
+      "tableName": "Table 1",
+      "orderType": "dine_in",
+      "customerName": "jash",
+      "customerPhone": "6353121608",
+      "cookingInstructions": "",
+      "items": [
+        {
+          "menuItemId": "item-roti",
+          "name": "Tandoori Roti",
+          "price": 15,
+          "qty": 1,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 15,
+      "status": "cancelled",
+      "createdAt": "2026-11-28T17:49:44.415Z",
+      "billed": true
+    },
+    {
+      "id": "ord-1795887545611-132",
+      "orderNumber": "KOT-1009",
+      "tableId": "table-3",
+      "tableName": "Table 3",
+      "orderType": "dine_in",
+      "customerName": "jash",
+      "customerPhone": "6353121608",
+      "cookingInstructions": "",
+      "items": [
+        {
+          "menuItemId": "item-veg-biryani",
+          "name": "Royal Handi Dum Biryani",
+          "price": 230,
+          "qty": 1,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 230,
+      "status": "new",
+      "createdAt": "2026-11-28T17:39:05.611Z",
+      "billed": false
+    },
+    {
+      "id": "ord-1795887445979-736",
+      "orderNumber": "KOT-1008",
+      "tableId": "table-3",
+      "tableName": "Table 3",
+      "orderType": "dine_in",
+      "customerName": "jash",
+      "customerPhone": "6353121608",
+      "cookingInstructions": "",
+      "items": [
+        {
+          "menuItemId": "item-roti",
+          "name": "Tandoori Roti",
+          "price": 15,
+          "qty": 1,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 15,
+      "status": "new",
+      "createdAt": "2026-11-28T17:37:25.979Z",
+      "billed": false
+    },
+    {
+      "id": "ord-1795887396828-471",
+      "orderNumber": "KOT-1007",
+      "tableId": "table-1",
+      "tableName": "Table 1",
+      "orderType": "dine_in",
+      "customerName": "jash",
+      "customerPhone": "6353121608",
+      "cookingInstructions": "less spicy",
+      "items": [
+        {
+          "menuItemId": "item-garlic-naan",
+          "name": "Garlic Butter Naan",
+          "price": 55,
+          "qty": 1,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-baby-corn",
+          "name": "Crispy Baby Corn Chilli",
+          "price": 180,
+          "qty": 2,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 415,
+      "status": "served",
+      "createdAt": "2026-11-28T17:36:36.828Z",
+      "billed": true
+    },
+    {
+      "id": "ord-1795887255973-682",
+      "orderNumber": "KOT-1006",
+      "tableId": "table-2",
+      "tableName": "Table 2",
+      "orderType": "dine_in",
+      "customerName": "Walk-in Guest",
+      "customerPhone": "",
+      "cookingInstructions": "Added by captain",
+      "items": [
+        {
+          "menuItemId": "item-roti",
+          "name": "Tandoori Roti",
+          "price": 15,
+          "qty": 1,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-butter-roti",
+          "name": "Butter Roti",
+          "price": 20,
+          "qty": 1,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-garlic-naan",
+          "name": "Garlic Butter Naan",
+          "price": 55,
+          "qty": 1,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 90,
+      "status": "ready",
+      "createdAt": "2026-11-28T17:34:15.973Z",
+      "billed": false
+    },
+    {
+      "id": "ord-1004",
+      "orderNumber": "KOT-1004",
+      "tableId": "table-4",
+      "tableName": "Table 4",
+      "orderType": "dine_in",
+      "customerName": "Priya Sharma",
+      "customerPhone": "9820144510",
+      "cookingInstructions": "Medium spicy, serve mint chutney on the side",
+      "items": [
+        {
+          "menuItemId": "item-paneer-tikka",
+          "name": "Smoky Paneer Tikka",
+          "price": 240,
+          "qty": 1,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-garlic-naan",
+          "name": "Garlic Butter Naan",
+          "price": 55,
+          "qty": 2,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-fresh-lime",
+          "name": "Fresh Lime Soda",
+          "price": 60,
+          "qty": 2,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 470,
+      "status": "preparing",
+      "createdAt": "2026-11-28T17:11:38.378Z",
+      "billed": false
+    }
+  ],
+  "bills": [
+    {
+      "id": "bill-501",
+      "billNumber": "INV-2601",
+      "tableId": "table-2",
+      "tableName": "Table 2",
+      "orderType": "dine_in",
+      "customerName": "Rohan Verma",
+      "customerPhone": "9876541201",
+      "items": [
+        {
+          "menuItemId": "item-veg-biryani",
+          "name": "Royal Handi Dum Biryani",
+          "price": 230,
+          "qty": 2,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-masala-chaas",
+          "name": "Spiced Masala Chaas",
+          "price": 55,
+          "qty": 2,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 570,
+      "discountType": "amount",
+      "discountValue": 0,
+      "discountAmount": 0,
+      "extraChargeLabel": "",
+      "extraChargeAmount": 0,
+      "taxAmount": 29,
+      "grandTotal": 599,
+      "paymentMethod": "UPI",
+      "includeUpiQr": true,
+      "settledAt": "2026-11-28T13:20:38.378Z"
+    },
+    {
+      "id": "bill-502",
+      "billNumber": "INV-2602",
+      "tableId": "table-5",
+      "tableName": "Table 5",
+      "orderType": "dine_in",
+      "customerName": "Sneha Kulkarni",
+      "customerPhone": "9811223344",
+      "items": [
+        {
+          "menuItemId": "item-baby-corn",
+          "name": "Crispy Baby Corn Chilli",
+          "price": 180,
+          "qty": 1,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-paneer-butter-masala",
+          "name": "Paneer Butter Masala",
+          "price": 250,
+          "qty": 1,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-butter-roti",
+          "name": "Butter Roti",
+          "price": 20,
+          "qty": 4,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 510,
+      "discountType": "percent",
+      "discountValue": 10,
+      "discountAmount": 51,
+      "extraChargeLabel": "",
+      "extraChargeAmount": 0,
+      "taxAmount": 23,
+      "grandTotal": 482,
+      "paymentMethod": "UPI",
+      "includeUpiQr": true,
+      "settledAt": "2026-11-28T14:44:38.378Z"
+    },
+    {
+      "id": "bill-503",
+      "billNumber": "INV-2603",
+      "tableId": null,
+      "tableName": "Takeaway #12",
+      "orderType": "takeaway",
+      "customerName": "Vikram Singh",
+      "customerPhone": "9988776655",
+      "items": [
+        {
+          "menuItemId": "item-chicken-biryani",
+          "name": "Hyderabadi Chicken Biryani",
+          "price": 280,
+          "qty": 2,
+          "isVeg": false
+        },
+        {
+          "menuItemId": "item-chilli-mushroom",
+          "name": "Crispy Chilli Mushroom",
+          "price": 200,
+          "qty": 1,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 760,
+      "discountType": "amount",
+      "discountValue": 0,
+      "discountAmount": 0,
+      "extraChargeLabel": "Packaging",
+      "extraChargeAmount": 30,
+      "taxAmount": 38,
+      "grandTotal": 828,
+      "paymentMethod": "Cash",
+      "includeUpiQr": false,
+      "settledAt": "2026-11-28T16:02:38.378Z"
+    },
+    {
+      "id": "bill-504",
+      "billNumber": "INV-2604",
+      "tableId": "table-7",
+      "tableName": "Table 7",
+      "orderType": "dine_in",
+      "customerName": "Ananya Nair",
+      "customerPhone": "9765432109",
+      "items": [
+        {
+          "menuItemId": "item-kadhai-chicken",
+          "name": "Kadhai Chicken",
+          "price": 290,
+          "qty": 1,
+          "isVeg": false
+        },
+        {
+          "menuItemId": "item-dal-makhani",
+          "name": "Slow-Simmered Dal Makhani",
+          "price": 210,
+          "qty": 1,
+          "isVeg": true
+        },
+        {
+          "menuItemId": "item-garlic-naan",
+          "name": "Garlic Butter Naan",
+          "price": 55,
+          "qty": 4,
+          "isVeg": true
+        }
+      ],
+      "subtotal": 720,
+      "discountType": "amount",
+      "discountValue": 0,
+      "discountAmount": 0,
+      "extraChargeLabel": "",
+      "extraChargeAmount": 0,
+      "taxAmount": 36,
+      "grandTotal": 756,
+      "paymentMethod": "Card",
+      "includeUpiQr": false,
+      "settledAt": "2026-11-28T16:38:38.378Z"
+    }
+  ],
+  "staff": [
+    {
+      "id": "st-1",
+      "name": "Akash Barnwal",
+      "role": "Owner",
+      "phone": "9835100290",
+      "shift": "Full Day (10:00 - 23:00)",
+      "checkedIn": true,
+      "lastCheckIn": "2026-11-28T12:32:38.378Z",
+      "salary": 0
+    },
+    {
+      "id": "st-2",
+      "name": "Rajesh Kumar",
+      "role": "Manager",
+      "phone": "9835104412",
+      "shift": "Morning (10:00 - 19:00)",
+      "checkedIn": true,
+      "lastCheckIn": "2026-11-28T13:02:38.378Z",
+      "salary": 28000
+    },
+    {
+      "id": "st-3",
+      "name": "Chef Harpreet Gill",
+      "role": "Chef",
+      "phone": "9708211904",
+      "shift": "Full Day (11:00 - 22:30)",
+      "checkedIn": true,
+      "lastCheckIn": "2026-11-28T13:32:38.378Z",
+      "salary": 35000
+    },
+    {
+      "id": "st-4",
+      "name": "Deepak Mahato",
+      "role": "Waiter",
+      "phone": "9122334455",
+      "shift": "Evening (16:00 - 23:30)",
+      "checkedIn": true,
+      "lastCheckIn": "2026-11-28T15:32:38.378Z",
+      "salary": 14500
+    },
+    {
+      "id": "st-5",
+      "name": "Suman Devi",
+      "role": "Cashier",
+      "phone": "9431188270",
+      "shift": "Morning (10:00 - 18:00)",
+      "checkedIn": false,
+      "lastCheckIn": "2026-11-27T19:32:38.378Z",
+      "salary": 18000
+    }
+  ],
+  "offers": [
+    {
+      "id": "off-1",
+      "code": "WELCOME10",
+      "title": "10% Off First Dine-In",
+      "description": "Applies to orders above ₹400 on dine-in tables.",
+      "discountType": "percent",
+      "value": 10,
+      "minOrder": 400,
+      "active": true
+    },
+    {
+      "id": "off-2",
+      "code": "FEAST100",
+      "title": "Flat ₹100 Off Family Table",
+      "description": "Valid on orders above ₹900 across all categories.",
+      "discountType": "amount",
+      "value": 100,
+      "minOrder": 900,
+      "active": true
+    },
+    {
+      "id": "off-3",
+      "code": "LUNCH15",
+      "title": "15% Weekday Lunch Special",
+      "description": "Valid between 12 PM and 3:30 PM on Tandoor & Biryani.",
+      "discountType": "percent",
+      "value": 15,
+      "minOrder": 300,
+      "active": false
+    }
+  ],
+  "customers": [
+    {
+      "id": "cust-1",
+      "name": "Rohan Verma",
+      "phone": "9876541201",
+      "visits": 5,
+      "totalSpent": 3420,
+      "lastVisit": "2026-11-28T13:20:38.378Z"
+    },
+    {
+      "id": "cust-2",
+      "name": "Sneha Kulkarni",
+      "phone": "9811223344",
+      "visits": 3,
+      "totalSpent": 1690,
+      "lastVisit": "2026-11-28T14:44:38.378Z"
+    },
+    {
+      "id": "cust-3",
+      "name": "Vikram Singh",
+      "phone": "9988776655",
+      "visits": 2,
+      "totalSpent": 1540,
+      "lastVisit": "2026-11-28T16:02:38.378Z"
+    },
+    {
+      "id": "cust-4",
+      "name": "Ananya Nair",
+      "phone": "9765432109",
+      "visits": 4,
+      "totalSpent": 2890,
+      "lastVisit": "2026-11-28T16:38:38.378Z"
+    },
+    {
+      "id": "cust-5",
+      "name": "Priya Sharma",
+      "phone": "9820144510",
+      "visits": 6,
+      "totalSpent": 4120,
+      "lastVisit": "2026-11-28T17:11:38.378Z"
+    }
+  ],
+  "messages": [
+    {
+      "id": "msg-1795888184415-980",
+      "tableId": "table-1",
+      "tableName": "Table 1",
+      "type": "order",
+      "senderName": "jash",
+      "text": "Placed KOT-1010: Tandoori Roti ×1 (₹15)",
+      "createdAt": "2026-11-28T17:49:44.415Z",
+      "read": false
+    }
+  ]
+}
