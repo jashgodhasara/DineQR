@@ -17,6 +17,12 @@ import type {
   TableEntity,
   TableMessage,
 } from './src/types.ts';
+import {
+  clampGeofenceRadius,
+  DEFAULT_GEOFENCE_RADIUS_METERS,
+  isValidLatitude,
+  isValidLongitude,
+} from './src/utils/geo.ts';
 
 export const JSON_COLLECTIONS: readonly JsonCollectionName[] = [
   'settings',
@@ -87,6 +93,31 @@ function sanitizeNumber(value: unknown, fallback: number, min = 0, max = 10_000_
   return Math.max(min, Math.min(max, num));
 }
 
+function parseCoordOrNull(
+  value: unknown,
+  validator: (num: unknown) => num is number,
+  fallback: number | null | undefined
+): number | null {
+  if (value === null || value === '') return null;
+  if (value === undefined) return fallback ?? null;
+  const num = Number(value);
+  if (validator(num)) {
+    return Number(num.toFixed(6));
+  }
+  return fallback ?? null;
+}
+
+function parseBoolSetting(value: unknown, fallback = false): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const s = value.trim().toLowerCase();
+    if (s === 'true' || s === 'yes' || s === '1') return true;
+    if (s === 'false' || s === 'no' || s === '0' || s === '') return false;
+  }
+  if (typeof value === 'number') return value !== 0;
+  return fallback;
+}
+
 function validateSettings(raw: unknown, fallback: RestaurantSettings): RestaurantSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('settings.json must be a JSON object.');
@@ -98,6 +129,7 @@ function validateSettings(raw: unknown, fallback: RestaurantSettings): Restauran
       : fallback.qrMode;
 
   return {
+    hotelId: typeof obj.hotelId === 'string' && obj.hotelId.trim() ? obj.hotelId.trim().slice(0, 64) : fallback.hotelId,
     name: sanitizeString(obj.name, fallback.name, 120),
     tagline: sanitizeString(obj.tagline, fallback.tagline, 180),
     address: sanitizeString(obj.address, fallback.address, 220),
@@ -114,6 +146,13 @@ function validateSettings(raw: unknown, fallback: RestaurantSettings): Restauran
     currencySymbol: sanitizeString(obj.currencySymbol, fallback.currencySymbol, 6),
     heroImage: sanitizeSafeUrl(obj.heroImage, fallback.heroImage) || fallback.heroImage,
     googleSheetUrl: sanitizeSafeUrl(obj.googleSheetUrl ?? fallback.googleSheetUrl ?? '', ''),
+    geofenceEnabled: parseBoolSetting(obj.geofenceEnabled, Boolean(fallback.geofenceEnabled)),
+    restaurantLat: parseCoordOrNull(obj.restaurantLat, isValidLatitude, fallback.restaurantLat),
+    restaurantLng: parseCoordOrNull(obj.restaurantLng, isValidLongitude, fallback.restaurantLng),
+    geofenceRadiusMeters: clampGeofenceRadius(
+      obj.geofenceRadiusMeters,
+      fallback.geofenceRadiusMeters ?? DEFAULT_GEOFENCE_RADIUS_METERS
+    ),
   };
 }
 
@@ -138,6 +177,7 @@ function validateArrayCollection<T>(
       }
       const next: MenuItem = {
         id: sanitizeString(item.id, `item-${Date.now()}-${idx}`, 60),
+        hotelId: typeof item.hotelId === 'string' ? item.hotelId.slice(0, 64) : undefined,
         name: sanitizeString(item.name, `Dish ${idx + 1}`, 100),
         category: sanitizeString(item.category, 'Main Course', 60),
         price: Math.round(sanitizeNumber(item.price, 100, 1, 500_000)),
@@ -145,6 +185,8 @@ function validateArrayCollection<T>(
         isChefSpecial: Boolean(item.isChefSpecial),
         inStock: item.inStock !== false,
         description: sanitizeString(item.description, '', 240),
+        deleted: Boolean(item.deleted),
+        deletedAt: typeof item.deletedAt === 'string' ? item.deletedAt.slice(0, 40) : undefined,
       };
       const safeImage = sanitizeSafeUrl(item.image, '');
       if (safeImage) next.image = safeImage;
@@ -200,14 +242,20 @@ export class JsonDatabase {
   private readonly backupsDir: string;
   private readonly legacyStorePath: string;
   private readonly combinedDbPath: string;
+  private readonly displayDirectory: string;
   private lastSavedAt: string = new Date().toISOString();
 
-  constructor(baseDir: string) {
-    this.dataRoot = path.resolve(baseDir, 'data');
-    this.dbDir = path.resolve(this.dataRoot, 'json-db');
+  constructor(baseDir: string, relativeDbDir = 'data/json-db', allowLegacyMigration = true) {
+    const resolvedBase = path.resolve(baseDir);
+    this.dataRoot = path.resolve(resolvedBase, 'data');
+    this.dbDir = path.resolve(resolvedBase, relativeDbDir);
+    if (!this.dbDir.startsWith(this.dataRoot + path.sep) && this.dbDir !== this.dataRoot) {
+      throw new Error('Invalid JSON database directory path');
+    }
     this.backupsDir = path.resolve(this.dbDir, 'backups');
-    this.legacyStorePath = path.join(this.dataRoot, 'store.json');
+    this.legacyStorePath = allowLegacyMigration ? path.join(this.dataRoot, 'store.json') : '';
     this.combinedDbPath = path.join(this.dbDir, 'database.json');
+    this.displayDirectory = relativeDbDir.endsWith('/') ? relativeDbDir : `${relativeDbDir}/`;
     this.ensureDirectories();
   }
 
@@ -272,7 +320,7 @@ export class JsonDatabase {
     }
 
     // 2. Migrate seamlessly from legacy data/store.json if present
-    if (fs.existsSync(this.legacyStorePath)) {
+    if (this.legacyStorePath && fs.existsSync(this.legacyStorePath)) {
       try {
         const raw = fs.readFileSync(this.legacyStorePath, 'utf-8');
         const parsed = stripUnsafeKeys(JSON.parse(raw) as Partial<AppState>);
@@ -492,7 +540,7 @@ export class JsonDatabase {
 
     return {
       engine: 'Structured JSON File Database',
-      directory: 'data/json-db/',
+      directory: this.displayDirectory,
       totalFiles: collections.length,
       totalRecords,
       totalSizeBytes,

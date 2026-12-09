@@ -32,6 +32,7 @@ import type {
   RestaurantSettings,
 } from '../types';
 import type { GoogleSheetsSyncController } from '../hooks/useGoogleSheetsSync';
+import { downloadAuthenticatedFile } from '../services/apiClient';
 import {
   buildSpreadsheetUrl,
   createNewGoogleSheet,
@@ -246,23 +247,30 @@ export function JsonDatabaseView({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadFullJson = () => {
-    const link = document.createElement('a');
-    link.href = '/api/database/export';
-    link.download = `dineqr-database-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+  const handleDownloadFullJson = async () => {
+    try {
+      const slug = state.hotelId || 'dineqr';
+      await downloadAuthenticatedFile(
+        '/api/database/export',
+        `${slug}-database-${new Date().toISOString().slice(0, 10)}.json`
+      );
+      showBanner('success', 'Downloaded isolated JSON snapshot for this hotel.');
+    } catch (err) {
+      showBanner('error', err instanceof Error ? err.message : 'Could not download JSON.');
+    }
   };
 
-  const handleDownloadExcel = () => {
-    const link = document.createElement('a');
-    link.href = '/api/database/export-excel';
-    link.download = `dineqr-database-${new Date().toISOString().slice(0, 10)}.xlsx`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    showBanner('success', 'Downloading full restaurant database as an Excel (.xlsx) workbook…');
+  const handleDownloadExcel = async () => {
+    try {
+      const slug = state.hotelId || 'dineqr';
+      await downloadAuthenticatedFile(
+        '/api/database/export-excel',
+        `${slug}-database-${new Date().toISOString().slice(0, 10)}.xlsx`
+      );
+      showBanner('success', 'Downloaded full hotel database as an Excel (.xlsx) workbook.');
+    } catch (err) {
+      showBanner('error', err instanceof Error ? err.message : 'Could not download Excel file.');
+    }
   };
 
   const handleExcelUploadChange = async (event: React.ChangeEvent<HTMLInputElement>) => {

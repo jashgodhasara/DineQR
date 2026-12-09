@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,15 +6,27 @@ import {
   CheckCircle2,
   ChefHat,
   Clock,
+  Crosshair,
   Lock,
+  MapPin,
   MessageCircle,
   Search,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   ShoppingBag,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
 import type { AppState, ClientOrderNotification, MenuItem, Order, TableEntity } from '../types';
+import {
+  calculateDistanceMeters,
+  clampGeofenceRadius,
+  DEFAULT_GEOFENCE_RADIUS_METERS,
+  formatDistanceLabel,
+  isValidLatitude,
+  isValidLongitude,
+} from '../utils/geo';
 import { VegMark } from './VegMark';
 
 interface CustomerMenuViewProps {
@@ -22,6 +34,8 @@ interface CustomerMenuViewProps {
   selectedTableId: string;
   onSelectTable: (tableId: string) => void;
   standaloneMode: boolean;
+  subscriptionBlocked?: boolean;
+  subscriptionMessage?: string | null;
   onExitPreview?: () => void;
   clientNotifications?: ClientOrderNotification[];
   onDismissNotification?: (id: string) => void;
@@ -32,6 +46,8 @@ interface CustomerMenuViewProps {
     customerPhone: string;
     cookingInstructions: string;
     pin: string;
+    customerLat?: number;
+    customerLng?: number;
     items: { menuItemId: string; qty: number }[];
   }) => Promise<Order>;
   onNotifyScanned?: (tableId: string) => Promise<unknown>;
@@ -48,6 +64,8 @@ export function CustomerMenuView({
   selectedTableId,
   onSelectTable,
   standaloneMode,
+  subscriptionBlocked = false,
+  subscriptionMessage = null,
   onExitPreview,
   clientNotifications = [],
   onDismissNotification,
@@ -61,7 +79,9 @@ export function CustomerMenuView({
     tables.find((t) => t.id === selectedTableId) || tables[0];
 
   const categories = useMemo(() => {
-    const unique = Array.from(new Set(menu.filter((m) => m.inStock).map((m) => m.category)));
+    const unique = Array.from(
+      new Set(menu.filter((m) => !m.deleted && m.inStock).map((m) => m.category))
+    );
     return ['All', ...unique];
   }, [menu]);
 
@@ -82,6 +102,66 @@ export function CustomerMenuView({
   const [quickMsgText, setQuickMsgText] = useState('');
   const [msgSentBanner, setMsgSentBanner] = useState<string | null>(null);
   const scannedNotifiedRef = useRef<string | null>(null);
+
+  // Nearby GPS geofence verification state
+  const geofenceActive = Boolean(
+    settings.geofenceEnabled &&
+      isValidLatitude(settings.restaurantLat) &&
+      isValidLongitude(settings.restaurantLng)
+  );
+  const allowedRadiusMeters = clampGeofenceRadius(
+    settings.geofenceRadiusMeters,
+    DEFAULT_GEOFENCE_RADIUS_METERS
+  );
+  const [locationStatus, setLocationStatus] = useState<
+    'idle' | 'checking' | 'verified' | 'too_far' | 'denied' | 'unavailable'
+  >('idle');
+  const [customerCoords, setCustomerCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [distanceMeters, setDistanceMeters] = useState<number | null>(null);
+
+  const verifyLocation = useCallback(() => {
+    if (
+      !geofenceActive ||
+      !isValidLatitude(settings.restaurantLat) ||
+      !isValidLongitude(settings.restaurantLng)
+    ) {
+      setLocationStatus('idle');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationStatus('unavailable');
+      return;
+    }
+    const targetLat = settings.restaurantLat;
+    const targetLng = settings.restaurantLng;
+    setLocationStatus('checking');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const dist = Math.round(calculateDistanceMeters(lat, lng, targetLat, targetLng));
+        setCustomerCoords({ lat, lng });
+        setDistanceMeters(dist);
+        setLocationStatus(dist <= allowedRadiusMeters ? 'verified' : 'too_far');
+      },
+      (err) => {
+        setCustomerCoords(null);
+        setDistanceMeters(null);
+        setLocationStatus(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
+  }, [geofenceActive, settings.restaurantLat, settings.restaurantLng, allowedRadiusMeters]);
+
+  useEffect(() => {
+    if (geofenceActive) {
+      verifyLocation();
+    } else {
+      setLocationStatus('idle');
+      setCustomerCoords(null);
+      setDistanceMeters(null);
+    }
+  }, [geofenceActive, verifyLocation]);
 
   // Automatically notify dashboard Messages feed when guest opens this table via QR scan
   useEffect(() => {
@@ -134,7 +214,7 @@ export function CustomerMenuView({
 
   const visibleItems = useMemo(() => {
     return menu.filter((item) => {
-      if (!item.inStock) return false;
+      if (item.deleted || !item.inStock) return false;
       if (vegOnly && !item.isVeg) return false;
       if (activeCategory !== 'All' && item.category !== activeCategory) return false;
       if (searchQuery.trim()) {
@@ -184,6 +264,18 @@ export function CustomerMenuView({
 
   const handleConfirmOrder = async () => {
     setPinError(null);
+    if (geofenceActive && (locationStatus !== 'verified' || !customerCoords)) {
+      if (locationStatus === 'too_far' && distanceMeters !== null) {
+        setPinError(
+          `You are ${formatDistanceLabel(distanceMeters)} away. Orders are only allowed within ${formatDistanceLabel(allowedRadiusMeters)} of ${settings.name}.`
+        );
+      } else {
+        setPinError(
+          'Location verification is required before booking. Please tap "Verify GPS" and allow location access.'
+        );
+      }
+      return;
+    }
     if (!customerName.trim()) {
       setPinError('Please enter your name so our waiter can serve your table.');
       return;
@@ -201,6 +293,8 @@ export function CustomerMenuView({
         customerPhone: customerPhone.trim(),
         cookingInstructions: cookingNotes.trim(),
         pin: pinInput.trim(),
+        customerLat: customerCoords?.lat,
+        customerLng: customerCoords?.lng,
         items: cartEntries.map((e) => ({ menuItemId: e.item.id, qty: e.qty })),
       });
       setPlacedOrderId(created.id);
@@ -290,23 +384,17 @@ export function CustomerMenuView({
           </div>
         </div>
 
-        {/* Table Picker Bar when opened on mobile via the All-in-One Website QR */}
+        {/* Locked Scanned Table Strip on Mobile (Table cannot be changed by guests; admin-only in POS) */}
         {standaloneMode && (
-          <div className="px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">Your Table:</span>
-              <select
-                value={currentTable?.id}
-                onChange={(e) => onSelectTable(e.target.value)}
-                aria-label="Select your table"
-                className="h-9 px-3 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-900 focus:outline-none focus:border-orange-500"
-              >
-                {tables.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                <Lock className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                {currentTable?.name}
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Locked to scanned QR · Ask admin to change table
+              </span>
             </div>
             {onExitPreview && (
               <button
@@ -317,6 +405,86 @@ export function CustomerMenuView({
                 Staff POS
               </button>
             )}
+          </div>
+        )}
+
+        {/* Subscription Suspended / Expired Notice */}
+        {subscriptionBlocked && subscriptionMessage && (
+          <div className="mx-4 sm:mx-6 mt-4 px-4 py-3 rounded-xl border border-red-200 bg-red-50 text-red-900 text-xs font-medium flex items-center gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+            <span>{subscriptionMessage}</span>
+          </div>
+        )}
+
+        {/* Nearby Location Security Banner (shown whenever Geofencing is enabled) */}
+        {geofenceActive && (
+          <div
+            className={`mx-4 sm:mx-6 mt-4 px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
+              locationStatus === 'verified'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : locationStatus === 'checking'
+                  ? 'bg-slate-50 border-slate-200 text-slate-700'
+                  : 'bg-red-50 border-red-200 text-red-900'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              {locationStatus === 'verified' ? (
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : locationStatus === 'checking' ? (
+                <Crosshair className="w-4 h-4 text-slate-500 shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+              )}
+              <div className="min-w-0">
+                {locationStatus === 'checking' && (
+                  <span>Checking your distance from {settings.name}…</span>
+                )}
+                {locationStatus === 'verified' && distanceMeters !== null && (
+                  <span>
+                    <strong className="font-semibold">Nearby location verified</strong> ·{' '}
+                    <span className="font-mono-num">{formatDistanceLabel(distanceMeters)}</span> from{' '}
+                    {settings.name}
+                  </span>
+                )}
+                {locationStatus === 'too_far' && distanceMeters !== null && (
+                  <span>
+                    <strong className="font-semibold">Outside booking zone</strong> · You are{' '}
+                    <span className="font-mono-num">{formatDistanceLabel(distanceMeters)}</span> away
+                    (must be within{' '}
+                    <span className="font-mono-num">{formatDistanceLabel(allowedRadiusMeters)}</span>)
+                  </span>
+                )}
+                {locationStatus === 'denied' && (
+                  <span>
+                    <strong className="font-semibold">Location permission required</strong> · Allow GPS access so we can confirm you are at {settings.name}.
+                  </span>
+                )}
+                {(locationStatus === 'unavailable' || locationStatus === 'idle') && (
+                  <span>
+                    <strong className="font-semibold">GPS check required</strong> · Verify your location is within{' '}
+                    <span className="font-mono-num">{formatDistanceLabel(allowedRadiusMeters)}</span> of{' '}
+                    {settings.name} to order.
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={verifyLocation}
+              disabled={locationStatus === 'checking'}
+              className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                locationStatus === 'verified'
+                  ? 'bg-white border border-emerald-200 text-emerald-800 hover:bg-emerald-100/60'
+                  : 'bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50'
+              }`}
+            >
+              <MapPin className="w-3 h-3" />
+              {locationStatus === 'checking'
+                ? 'Checking…'
+                : locationStatus === 'verified'
+                  ? 'Recheck GPS'
+                  : 'Verify GPS'}
+            </button>
           </div>
         )}
 
@@ -808,6 +976,38 @@ export function CustomerMenuView({
                     </div>
                   </div>
 
+                  {geofenceActive && (
+                    <div
+                      className={`px-3.5 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                        locationStatus === 'verified'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        {locationStatus === 'verified' ? (
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {locationStatus === 'verified' && distanceMeters !== null
+                            ? `Verified nearby (${formatDistanceLabel(distanceMeters)} away)`
+                            : locationStatus === 'too_far' && distanceMeters !== null
+                              ? `Too far (${formatDistanceLabel(distanceMeters)} away · max ${formatDistanceLabel(allowedRadiusMeters)})`
+                              : 'GPS verification needed to place order'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={verifyLocation}
+                        className="text-[11px] font-bold underline cursor-pointer shrink-0"
+                      >
+                        {locationStatus === 'checking' ? 'Checking…' : 'Verify'}
+                      </button>
+                    </div>
+                  )}
+
                   {pinError && (
                     <div className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
                       {pinError}
@@ -890,11 +1090,21 @@ export function CustomerMenuView({
                   </button>
                   <button
                     type="button"
-                    disabled={submitting}
+                    disabled={
+                      subscriptionBlocked ||
+                      submitting ||
+                      (geofenceActive && locationStatus !== 'verified')
+                    }
                     onClick={handleConfirmOrder}
                     className="h-11 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-sm font-bold cursor-pointer"
                   >
-                    {submitting ? 'Verifying PIN…' : 'Confirm Order'}
+                    {subscriptionBlocked
+                      ? 'Ordering Paused'
+                      : submitting
+                        ? 'Verifying Order…'
+                        : geofenceActive && locationStatus !== 'verified'
+                          ? 'Verify GPS First'
+                          : 'Confirm Order'}
                   </button>
                 </div>
               </>

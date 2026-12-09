@@ -41,7 +41,9 @@ export function MasterQrModal({
   }, [defaultBaseUrl, urlInput]);
 
   const cleanBase = (urlInput.trim() || defaultBaseUrl).replace(/\/+$/, '');
-  const finalQrUrl = targetType === 'guest_menu' ? `${cleanBase}/?mode=menu` : `${cleanBase}/`;
+  const hotelParam = settings.hotelId ? `&hotel=${encodeURIComponent(settings.hotelId)}` : '';
+  const finalQrUrl =
+    targetType === 'guest_menu' ? `${cleanBase}/?mode=menu${hotelParam}` : `${cleanBase}/`;
 
   const handleSaveBaseUrl = async () => {
     await onUpdateSettings({ publicAppUrl: cleanBase });

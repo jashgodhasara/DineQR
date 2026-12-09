@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ArrowLeftRight,
   Check,
   ChefHat,
   Copy,
@@ -13,18 +14,22 @@ import {
   X,
 } from 'lucide-react';
 import type { MenuItem, Order, OrderStatus, RestaurantSettings, TableEntity } from '../types';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import { VegMark } from './VegMark';
 
 interface TableOrdersDrawerProps {
   table: TableEntity;
+  tables: TableEntity[];
   orders: Order[];
   menu: MenuItem[];
   settings: RestaurantSettings;
+  canChangeTable: boolean;
   onClose: () => void;
   onRegeneratePin: (tableId: string) => Promise<unknown>;
   onAcknowledge: (tableId: string) => Promise<unknown>;
   onCloseSession: (tableId: string) => Promise<unknown>;
-  onUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<unknown>;
+  onTransferTable: (sourceTableId: string, targetTableId: string) => Promise<TableEntity>;
+  onUpdateOrderStatus: (orderId: string, status: OrderStatus, cancelReason?: string) => Promise<unknown>;
   onWaiterAddOrder: (payload: {
     tableId: string;
     orderType: 'dine_in';
@@ -48,13 +53,16 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 
 export function TableOrdersDrawer({
   table,
+  tables,
   orders,
   menu,
   settings,
+  canChangeTable,
   onClose,
   onRegeneratePin,
   onAcknowledge,
   onCloseSession,
+  onTransferTable,
   onUpdateOrderStatus,
   onWaiterAddOrder,
   onOpenBill,
@@ -62,11 +70,18 @@ export function TableOrdersDrawer({
 }: TableOrdersDrawerProps) {
   const [copiedPin, setCopiedPin] = useState(false);
   const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [targetTableId, setTargetTableId] = useState('');
+  const [transferring, setTransferring] = useState(false);
   const [searchDish, setSearchDish] = useState('');
   const [draftCart, setDraftCart] = useState<Record<string, number>>({});
   const [submitting, setSubmitting] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [cancelTargetOrder, setCancelTargetOrder] = useState<Order | null>(null);
 
+  const availableDestinationTables = tables.filter(
+    (t) => t.id !== table.id && t.status === 'available'
+  );
   const activeOrders = orders.filter((o) => !o.billed && o.status !== 'cancelled');
   const runningTotal =
     activeOrders.reduce((s, o) => s + o.subtotal, 0) + (table.baseCharge || 0);
@@ -84,6 +99,7 @@ export function TableOrdersDrawer({
 
   const filteredMenu = menu.filter(
     (m) =>
+      !m.deleted &&
       m.inStock &&
       (m.name.toLowerCase().includes(searchDish.toLowerCase()) ||
         m.category.toLowerCase().includes(searchDish.toLowerCase()))
@@ -196,6 +212,21 @@ export function TableOrdersDrawer({
               <Plus className="w-3.5 h-3.5" />
               {showQuickAdd ? 'Back to Orders' : 'Add Items (Waiter)'}
             </button>
+            {canChangeTable && (table.status !== 'available' || activeOrders.length > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTransfer((v) => !v);
+                  if (!targetTableId && availableDestinationTables[0]) {
+                    setTargetTableId(availableDestinationTables[0].id);
+                  }
+                }}
+                className="h-8 px-3 rounded-lg border border-orange-300 bg-orange-50 text-orange-800 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-orange-100 cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                Change Table
+              </button>
+            )}
             {table.status === 'new_order' && (
               <button
                 type="button"
@@ -207,6 +238,60 @@ export function TableOrdersDrawer({
               </button>
             )}
           </div>
+
+          {showTransfer && canChangeTable && (
+            <div className="mt-3 p-3 rounded-xl bg-white border border-orange-200 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-900">
+                  Admin: Shift {table.name} to Another Table
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowTransfer(false)}
+                  className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              {availableDestinationTables.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No empty tables are currently available to transfer this session.
+                </p>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={targetTableId || availableDestinationTables[0].id}
+                    onChange={(e) => setTargetTableId(e.target.value)}
+                    className="flex-1 h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900"
+                  >
+                    {availableDestinationTables.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} (Seats {t.capacity})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={transferring}
+                    onClick={async () => {
+                      const dest = targetTableId || availableDestinationTables[0]?.id;
+                      if (!dest) return;
+                      setTransferring(true);
+                      try {
+                        await onTransferTable(table.id, dest);
+                        setShowTransfer(false);
+                      } finally {
+                        setTransferring(false);
+                      }
+                    }}
+                    className="h-9 px-3.5 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {transferring ? 'Moving…' : 'Confirm Move'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Body: Either Waiter Quick-Add OR Live Orders List */}
@@ -394,7 +479,7 @@ export function TableOrdersDrawer({
                   {order.status !== 'served' && (
                     <button
                       type="button"
-                      onClick={() => onUpdateOrderStatus(order.id, 'cancelled')}
+                      onClick={() => setCancelTargetOrder(order)}
                       className="h-8 px-2.5 rounded-lg text-xs text-slate-500 hover:text-red-600 hover:bg-red-50 cursor-pointer ml-auto"
                     >
                       Cancel
@@ -449,6 +534,26 @@ export function TableOrdersDrawer({
           </div>
         </div>
       </div>
+
+      <ConfirmActionModal
+        open={Boolean(cancelTargetOrder)}
+        title="Cancel Kitchen Order?"
+        description="Cancelling a KOT records an audit entry so order totals stay accurate."
+        detailBadge={
+          cancelTargetOrder
+            ? `${cancelTargetOrder.orderNumber} · ${cancelTargetOrder.tableName} · ${settings.currencySymbol}${cancelTargetOrder.subtotal}`
+            : undefined
+        }
+        confirmLabel="Cancel Order"
+        requireReason
+        defaultReason="Guest requested cancellation"
+        onCancel={() => setCancelTargetOrder(null)}
+        onConfirm={async (reason) => {
+          if (!cancelTargetOrder) return;
+          await onUpdateOrderStatus(cancelTargetOrder.id, 'cancelled', reason);
+          setCancelTargetOrder(null);
+        }}
+      />
     </div>
   );
 }

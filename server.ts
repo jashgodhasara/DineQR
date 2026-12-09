@@ -3,9 +3,16 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { JsonDatabase, isValidCollectionName } from './jsonDatabase.ts';
+import { isValidCollectionName } from './jsonDatabase.ts';
+import {
+  PRIMARY_HOTEL_ID,
+  SaasPlatformStore,
+  buildDailyReportCsv,
+  computeSubscriptionStatus,
+} from './saasStore.ts';
 import type {
   AppState,
+  AuthUser,
   Bill,
   ClientOrderNotification,
   CustomerRecord,
@@ -17,19 +24,28 @@ import type {
   PaymentMethod,
   RestaurantSettings,
   StaffMember,
+  SubscriptionPlan,
   TableEntity,
   TableMessage,
+  UserRole,
 } from './src/types.ts';
+import {
+  calculateDistanceMeters,
+  clampGeofenceRadius,
+  DEFAULT_GEOFENCE_RADIUS_METERS,
+  formatDistanceLabel,
+  isValidLatitude,
+  isValidLongitude,
+} from './src/utils/geo.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const jsonDb = new JsonDatabase(__dirname);
 
 function generatePin(): string {
   return String(Math.floor(100 + Math.random() * 900));
 }
 
-function makeInitialState(): AppState {
+function makePrimaryInitialState(): AppState {
   const now = new Date();
   const hoursAgo = (h: number) => new Date(now.getTime() - h * 3600 * 1000).toISOString();
 
@@ -40,6 +56,7 @@ function makeInitialState(): AppState {
       const isTable4 = num === 4;
       return {
         id: `table-${num}`,
+        hotelId: PRIMARY_HOTEL_ID,
         number: num,
         name: `Table ${num}`,
         zone: 'dining' as const,
@@ -54,6 +71,7 @@ function makeInitialState(): AppState {
     }),
     {
       id: 'lounge-1',
+      hotelId: PRIMARY_HOTEL_ID,
       number: 11,
       name: 'Lounge Room',
       zone: 'lounge',
@@ -65,6 +83,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'lounge-2',
+      hotelId: PRIMARY_HOTEL_ID,
       number: 12,
       name: 'Royal Boardroom',
       zone: 'lounge',
@@ -79,6 +98,7 @@ function makeInitialState(): AppState {
   const menu: MenuItem[] = [
     {
       id: 'item-roti',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Tandoori Roti',
       category: 'Tandoor Se',
       price: 15,
@@ -90,6 +110,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-butter-roti',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Butter Roti',
       category: 'Tandoor Se',
       price: 20,
@@ -101,6 +122,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-garlic-naan',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Garlic Butter Naan',
       category: 'Tandoor Se',
       price: 55,
@@ -112,6 +134,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-paneer-tikka',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Smoky Paneer Tikka',
       category: 'Tandoor Se',
       price: 240,
@@ -123,6 +146,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-baby-corn',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Crispy Baby Corn Chilli',
       category: 'Chinese Special',
       price: 180,
@@ -134,6 +158,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-chilli-mushroom',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Crispy Chilli Mushroom',
       category: 'Chinese Special',
       price: 200,
@@ -145,6 +170,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-hakka-noodles',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Veg Hakka Noodles',
       category: 'Chinese Special',
       price: 160,
@@ -155,6 +181,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-paneer-butter-masala',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Paneer Butter Masala',
       category: 'Main Course',
       price: 250,
@@ -166,6 +193,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-dal-makhani',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Slow-Simmered Dal Makhani',
       category: 'Main Course',
       price: 210,
@@ -176,6 +204,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-kadhai-chicken',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Kadhai Chicken',
       category: 'Main Course',
       price: 290,
@@ -186,6 +215,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-veg-biryani',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Royal Handi Dum Biryani',
       category: 'Biryani & Rice',
       price: 230,
@@ -197,6 +227,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-chicken-biryani',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Hyderabadi Chicken Biryani',
       category: 'Biryani & Rice',
       price: 280,
@@ -208,6 +239,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-fresh-lime',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Fresh Lime Soda',
       category: 'Beverages',
       price: 60,
@@ -218,6 +250,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'item-masala-chaas',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Spiced Masala Chaas',
       category: 'Beverages',
       price: 55,
@@ -230,6 +263,7 @@ function makeInitialState(): AppState {
 
   const sampleActiveOrder: Order = {
     id: 'ord-1004',
+    hotelId: PRIMARY_HOTEL_ID,
     orderNumber: 'KOT-1004',
     tableId: 'table-4',
     tableName: 'Table 4',
@@ -251,6 +285,7 @@ function makeInitialState(): AppState {
   const bills: Bill[] = [
     {
       id: 'bill-501',
+      hotelId: PRIMARY_HOTEL_ID,
       billNumber: 'INV-2601',
       tableId: 'table-2',
       tableName: 'Table 2',
@@ -275,6 +310,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'bill-502',
+      hotelId: PRIMARY_HOTEL_ID,
       billNumber: 'INV-2602',
       tableId: 'table-5',
       tableName: 'Table 5',
@@ -300,6 +336,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'bill-503',
+      hotelId: PRIMARY_HOTEL_ID,
       billNumber: 'INV-2603',
       tableId: null,
       tableName: 'Takeaway #12',
@@ -324,6 +361,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'bill-504',
+      hotelId: PRIMARY_HOTEL_ID,
       billNumber: 'INV-2604',
       tableId: 'table-7',
       tableName: 'Table 7',
@@ -349,9 +387,15 @@ function makeInitialState(): AppState {
     },
   ];
 
+  const recentDays = (count: number) =>
+    Array.from({ length: count }, (_, idx) =>
+      new Date(now.getTime() - idx * 24 * 3600 * 1000).toISOString().slice(0, 10)
+    );
+
   const staff: StaffMember[] = [
     {
       id: 'st-1',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Akash Barnwal',
       role: 'Owner',
       phone: '9835100290',
@@ -359,9 +403,13 @@ function makeInitialState(): AppState {
       checkedIn: true,
       lastCheckIn: hoursAgo(5),
       salary: 0,
+      presentDays: 8,
+      attendanceDates: recentDays(8),
+      joinedAt: '2026-01-10',
     },
     {
       id: 'st-2',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Rajesh Kumar',
       role: 'Manager',
       phone: '9835104412',
@@ -369,9 +417,13 @@ function makeInitialState(): AppState {
       checkedIn: true,
       lastCheckIn: hoursAgo(4.5),
       salary: 28000,
+      presentDays: 8,
+      attendanceDates: recentDays(8),
+      joinedAt: '2026-02-01',
     },
     {
       id: 'st-3',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Chef Harpreet Gill',
       role: 'Chef',
       phone: '9708211904',
@@ -379,9 +431,13 @@ function makeInitialState(): AppState {
       checkedIn: true,
       lastCheckIn: hoursAgo(4),
       salary: 35000,
+      presentDays: 7,
+      attendanceDates: recentDays(7),
+      joinedAt: '2026-01-15',
     },
     {
       id: 'st-4',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Deepak Mahato',
       role: 'Waiter',
       phone: '9122334455',
@@ -389,9 +445,13 @@ function makeInitialState(): AppState {
       checkedIn: true,
       lastCheckIn: hoursAgo(2),
       salary: 14500,
+      presentDays: 6,
+      attendanceDates: recentDays(6),
+      joinedAt: '2026-04-05',
     },
     {
       id: 'st-5',
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Suman Devi',
       role: 'Cashier',
       phone: '9431188270',
@@ -399,12 +459,16 @@ function makeInitialState(): AppState {
       checkedIn: false,
       lastCheckIn: hoursAgo(22),
       salary: 18000,
+      presentDays: 7,
+      attendanceDates: recentDays(7).slice(1),
+      joinedAt: '2026-03-12',
     },
   ];
 
   const offers: Offer[] = [
     {
       id: 'off-1',
+      hotelId: PRIMARY_HOTEL_ID,
       code: 'WELCOME10',
       title: '10% Off First Dine-In',
       description: 'Applies to orders above ₹400 on dine-in tables.',
@@ -415,6 +479,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'off-2',
+      hotelId: PRIMARY_HOTEL_ID,
       code: 'FEAST100',
       title: 'Flat ₹100 Off Family Table',
       description: 'Valid on orders above ₹900 across all categories.',
@@ -425,6 +490,7 @@ function makeInitialState(): AppState {
     },
     {
       id: 'off-3',
+      hotelId: PRIMARY_HOTEL_ID,
       code: 'LUNCH15',
       title: '15% Weekday Lunch Special',
       description: 'Valid between 12 PM and 3:30 PM on Tandoor & Biryani.',
@@ -436,16 +502,17 @@ function makeInitialState(): AppState {
   ];
 
   const customers: CustomerRecord[] = [
-    { id: 'cust-1', name: 'Rohan Verma', phone: '9876541201', visits: 5, totalSpent: 3420, lastVisit: hoursAgo(4.2) },
-    { id: 'cust-2', name: 'Sneha Kulkarni', phone: '9811223344', visits: 3, totalSpent: 1690, lastVisit: hoursAgo(2.8) },
-    { id: 'cust-3', name: 'Vikram Singh', phone: '9988776655', visits: 2, totalSpent: 1540, lastVisit: hoursAgo(1.5) },
-    { id: 'cust-4', name: 'Ananya Nair', phone: '9765432109', visits: 4, totalSpent: 2890, lastVisit: hoursAgo(0.9) },
-    { id: 'cust-5', name: 'Priya Sharma', phone: '9820144510', visits: 6, totalSpent: 4120, lastVisit: hoursAgo(0.35) },
+    { id: 'cust-1', hotelId: PRIMARY_HOTEL_ID, name: 'Rohan Verma', phone: '9876541201', visits: 5, totalSpent: 3420, lastVisit: hoursAgo(4.2) },
+    { id: 'cust-2', hotelId: PRIMARY_HOTEL_ID, name: 'Sneha Kulkarni', phone: '9811223344', visits: 3, totalSpent: 1690, lastVisit: hoursAgo(2.8) },
+    { id: 'cust-3', hotelId: PRIMARY_HOTEL_ID, name: 'Vikram Singh', phone: '9988776655', visits: 2, totalSpent: 1540, lastVisit: hoursAgo(1.5) },
+    { id: 'cust-4', hotelId: PRIMARY_HOTEL_ID, name: 'Ananya Nair', phone: '9765432109', visits: 4, totalSpent: 2890, lastVisit: hoursAgo(0.9) },
+    { id: 'cust-5', hotelId: PRIMARY_HOTEL_ID, name: 'Priya Sharma', phone: '9820144510', visits: 6, totalSpent: 4120, lastVisit: hoursAgo(0.35) },
   ];
 
   const messages: TableMessage[] = [
     {
       id: 'msg-seed-1',
+      hotelId: PRIMARY_HOTEL_ID,
       tableId: 'table-4',
       tableName: 'Table 4',
       type: 'order',
@@ -457,7 +524,9 @@ function makeInitialState(): AppState {
   ];
 
   return {
+    hotelId: PRIMARY_HOTEL_ID,
     settings: {
+      hotelId: PRIMARY_HOTEL_ID,
       name: 'Hotel Annpurna',
       tagline: 'Authentic Tandoor & Indo-Chinese Kitchen',
       address: 'Royal Garden Park, Jainamore, Bokaro',
@@ -471,6 +540,10 @@ function makeInitialState(): AppState {
       upiName: 'Hotel Annpurna',
       currencySymbol: '₹',
       heroImage: '/src/assets/images/hero_indian_feast_1795886480262.jpg',
+      geofenceEnabled: false,
+      restaurantLat: null,
+      restaurantLng: null,
+      geofenceRadiusMeters: DEFAULT_GEOFENCE_RADIUS_METERS,
     },
     tables,
     menu,
@@ -483,15 +556,7 @@ function makeInitialState(): AppState {
   };
 }
 
-function saveStore(nextState: AppState): void {
-  try {
-    jsonDb.saveAll(nextState);
-  } catch (err) {
-    console.error('Failed to persist JSON database:', err);
-  }
-}
-
-let state: AppState = jsonDb.load(makeInitialState);
+const saas = new SaasPlatformStore(__dirname, makePrimaryInitialState);
 
 async function startServer() {
   const app = express();
@@ -500,55 +565,267 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
-  const clients = new Set<WebSocket>();
+  const clients = new Map<WebSocket, { hotelId: string }>();
 
-  function broadcast(payload: unknown) {
-    const serialized = JSON.stringify(payload);
-    for (const ws of clients) {
-      if (ws.readyState === WebSocket.OPEN) {
+  function broadcastToHotel(hotelId: string, payload: Record<string, unknown>) {
+    const serialized = JSON.stringify({ ...payload, hotelId });
+    for (const [ws, meta] of clients.entries()) {
+      if (ws.readyState === WebSocket.OPEN && meta.hotelId === hotelId) {
         ws.send(serialized);
       }
     }
   }
 
-  function syncAll() {
-    saveStore(state);
-    broadcast({ type: 'state:sync', state });
+  function syncHotel(hotelId: string, nextState: AppState) {
+    const saved = saas.saveHotelState(hotelId, nextState);
+    broadcastToHotel(hotelId, { type: 'state:sync', state: saved });
+    return saved;
   }
 
-  wss.on('connection', (ws) => {
-    clients.add(ws);
-    ws.send(JSON.stringify({ type: 'state:sync', state }));
+  wss.on('connection', (ws, req) => {
+    const reqUrl = new URL(req.url || '/ws', 'http://localhost');
+    const requestedHotel = reqUrl.searchParams.get('hotel') || PRIMARY_HOTEL_ID;
+    const hotelId = saas.getTenant(requestedHotel) ? requestedHotel : PRIMARY_HOTEL_ID;
+    clients.set(ws, { hotelId });
+    try {
+      const currentState = saas.getHotelState(hotelId);
+      ws.send(JSON.stringify({ type: 'state:sync', hotelId, state: currentState }));
+    } catch {
+      // Ignore transient lookup error
+    }
     ws.on('close', () => {
       clients.delete(ws);
     });
   });
 
-  // --- API ROUTES ---
+  // --- AUTH HELPERS ---
+  const getAuthUser = (req: express.Request): AuthUser | null =>
+    saas.verifyBearerToken(req.headers.authorization);
 
-  app.get('/api/state', (_req, res) => {
-    res.json(state);
+  const requireAuth = (req: express.Request, res: express.Response): AuthUser | null => {
+    const user = getAuthUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required. Please sign in.' });
+      return null;
+    }
+    return user;
+  };
+
+  const requireRole = (
+    user: AuthUser,
+    res: express.Response,
+    allowed: UserRole[]
+  ): boolean => {
+    if (!allowed.includes(user.role)) {
+      res.status(403).json({ error: 'You do not have permission for this action.' });
+      return false;
+    }
+    return true;
+  };
+
+  const resolveScopedHotelId = (req: express.Request, user: AuthUser): string => {
+    if (user.role === 'super_admin') {
+      const candidate =
+        (typeof req.query.hotelId === 'string' && req.query.hotelId) ||
+        (typeof req.headers['x-hotel-id'] === 'string' && req.headers['x-hotel-id']) ||
+        PRIMARY_HOTEL_ID;
+      return saas.getTenant(candidate) ? candidate : PRIMARY_HOTEL_ID;
+    }
+    if (!user.hotelId || !saas.getTenant(user.hotelId)) {
+      throw new Error('Assigned hotel workspace was not found.');
+    }
+    return user.hotelId;
+  };
+
+  // --- AUTH ROUTES ---
+  app.post('/api/auth/login', (req, res) => {
+    try {
+      const { identifier = '', password = '', role = 'auto' } = req.body || {};
+      const result = saas.loginWithPassword({
+        identifier: String(identifier),
+        password: String(password),
+        role: role === 'super_admin' || role === 'hotel_manager' || role === 'staff' ? role : 'auto',
+      });
+      const hotel = result.user.hotelId ? saas.getTenantSummary(result.user.hotelId) : null;
+      return res.json({ ...result, hotel });
+    } catch (err) {
+      return res.status(401).json({ error: err instanceof Error ? err.message : 'Login failed.' });
+    }
   });
 
+  app.post('/api/auth/register', (req, res) => {
+    try {
+      const { name = '', hotelName = '', city = '', phone = '', email = '', password = '' } =
+        req.body || {};
+      const result = saas.registerHotelOwner({
+        name: String(name),
+        hotelName: String(hotelName),
+        city: String(city),
+        phone: String(phone),
+        email: String(email),
+        password: String(password),
+      });
+      return res.status(201).json(result);
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Registration failed.' });
+    }
+  });
+
+  app.get('/api/auth/developer-status', (_req, res) => {
+    return res.json(saas.getDeveloperStatus());
+  });
+
+  app.post('/api/auth/developer-claim', (req, res) => {
+    try {
+      const { email, password = '' } = req.body || {};
+      const result = saas.claimDeveloperPassword({
+        email: typeof email === 'string' ? email : undefined,
+        password: String(password),
+      });
+      return res.json({ ...result, hotel: null });
+    } catch (err) {
+      return res.status(403).json({ error: err instanceof Error ? err.message : 'Could not set developer password.' });
+    }
+  });
+
+  app.post('/api/auth/demo-login', (req, res) => {
+    try {
+      const role = req.body?.role as UserRole;
+      const hotelId = typeof req.body?.hotelId === 'string' ? req.body.hotelId : undefined;
+      if (role === 'super_admin') {
+        return res
+          .status(403)
+          .json({ error: 'Developer Console requires email and password sign-in.' });
+      }
+      if (role !== 'hotel_manager' && role !== 'staff') {
+        return res.status(400).json({ error: 'Invalid role selected.' });
+      }
+      const result = saas.demoLogin({ role, hotelId });
+      const hotel = result.user.hotelId ? saas.getTenantSummary(result.user.hotelId) : null;
+      return res.json({ ...result, hotel });
+    } catch (err) {
+      return res.status(403).json({ error: err instanceof Error ? err.message : 'Demo login failed.' });
+    }
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const hotel = user.hotelId ? saas.getTenantSummary(user.hotelId) : null;
+    return res.json({ user, hotel });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    saas.revokeToken(req.headers.authorization);
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/auth/forgot-password', (req, res) => {
+    try {
+      const result = saas.requestPasswordReset(String(req.body?.identifier || ''));
+      return res.json(result);
+    } catch (err) {
+      return res.status(404).json({ error: err instanceof Error ? err.message : 'Account not found.' });
+    }
+  });
+
+  app.post('/api/auth/reset-password', (req, res) => {
+    try {
+      saas.completePasswordReset({
+        identifier: String(req.body?.identifier || ''),
+        code: String(req.body?.code || ''),
+        newPassword: String(req.body?.newPassword || ''),
+      });
+      return res.json({ ok: true });
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Reset failed.' });
+    }
+  });
+
+  // --- PUBLIC GUEST QR ROUTES (No login required, strictly hotel_id scoped) ---
   app.get('/api/app-url', (_req, res) => {
     res.json({ appUrl: (process.env.APP_URL || '').replace(/\/+$/, '') });
   });
 
+  app.get('/api/public/menu-state', (req, res) => {
+    const requestedHotel =
+      typeof req.query.hotel === 'string' && req.query.hotel.trim()
+        ? req.query.hotel.trim()
+        : PRIMARY_HOTEL_ID;
+    const tenant = saas.getTenant(requestedHotel);
+    if (!tenant) {
+      return res.status(404).json({ error: 'Restaurant QR workspace not found.' });
+    }
+    const { subscriptionStatus } = computeSubscriptionStatus(tenant);
+    const full = saas.getHotelState(tenant.id);
+    const subscriptionBlocked =
+      subscriptionStatus === 'suspended' || subscriptionStatus === 'expired';
+    const subscriptionMessage =
+      subscriptionStatus === 'suspended'
+        ? `${full.settings.name} online QR ordering is temporarily paused. Please ask your waiter.`
+        : subscriptionStatus === 'expired'
+          ? `${full.settings.name} subscription renewal is pending. Please order directly with staff.`
+          : null;
+
+    // Return only public-safe guest data (no staff salaries, customer list, or full bill history)
+    const publicState: AppState = {
+      hotelId: tenant.id,
+      tenant: saas.getTenantSummary(tenant.id),
+      settings: full.settings,
+      tables: full.tables,
+      menu: full.menu.filter((m) => !m.deleted),
+      orders: full.orders.filter((o) => !o.billed && o.status !== 'cancelled'),
+      bills: [],
+      staff: [],
+      offers: full.offers.filter((o) => o.active),
+      customers: [],
+      messages: [],
+    };
+
+    return res.json({
+      state: publicState,
+      subscriptionBlocked,
+      subscriptionMessage,
+    });
+  });
+
+  // --- HOTEL-SCOPED POS STATE ---
+  app.get('/api/state', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    try {
+      const hotelId = resolveScopedHotelId(req, user);
+      return res.json(saas.getHotelState(hotelId));
+    } catch (err) {
+      return res.status(404).json({ error: err instanceof Error ? err.message : 'Not found' });
+    }
+  });
+
   // Start / unlock a table session and generate a 3-digit security PIN
   app.post('/api/tables/:tableId/start', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     const table = state.tables.find((t) => t.id === req.params.tableId);
     if (!table) return res.status(404).json({ error: 'Table not found' });
 
-    const customPin = typeof req.body?.pin === 'string' && /^\d{3}$/.test(req.body.pin) ? req.body.pin : generatePin();
+    const customPin =
+      typeof req.body?.pin === 'string' && /^\d{3}$/.test(req.body.pin)
+        ? req.body.pin
+        : generatePin();
     table.status = 'occupied';
     table.pin = customPin;
     table.sessionStartedAt = new Date().toISOString();
-    syncAll();
+    syncHotel(hotelId, state);
     return res.json(table);
   });
 
-  // Regenerate PIN for an occupied table
   app.post('/api/tables/:tableId/regenerate-pin', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     const table = state.tables.find((t) => t.id === req.params.tableId);
     if (!table) return res.status(404).json({ error: 'Table not found' });
     table.pin = generatePin();
@@ -556,25 +833,32 @@ async function startServer() {
       table.status = 'occupied';
       table.sessionStartedAt = new Date().toISOString();
     }
-    syncAll();
+    syncHotel(hotelId, state);
     return res.json(table);
   });
 
-  // Acknowledge new order notification (changes blue NEW table back to occupied)
   app.post('/api/tables/:tableId/acknowledge', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     const table = state.tables.find((t) => t.id === req.params.tableId);
     if (!table) return res.status(404).json({ error: 'Table not found' });
     if (table.status === 'new_order') {
       table.status = 'occupied';
     }
-    syncAll();
+    syncHotel(hotelId, state);
     return res.json(table);
   });
 
-  // Close / clear table session without billing (or cancel empty session)
   app.post('/api/tables/:tableId/close', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     const table = state.tables.find((t) => t.id === req.params.tableId);
     if (!table) return res.status(404).json({ error: 'Table not found' });
+
     table.status = 'available';
     table.pin = null;
     table.sessionStartedAt = null;
@@ -585,15 +869,115 @@ async function startServer() {
         o.billed = true;
         if (o.status === 'new' || o.status === 'preparing') {
           o.status = 'cancelled';
+          o.cancelReason = 'Table session released';
+          o.cancelledBy = user.name;
+          o.cancelledAt = new Date().toISOString();
         }
       }
     });
-    syncAll();
+
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'TABLE_RELEASED',
+      entityType: 'table',
+      entityId: table.id,
+      summary: `Released ${table.name} session without billing`,
+    });
+    syncHotel(hotelId, state);
     return res.json(table);
   });
 
-  // Place order (from Customer QR Menu with Table PIN, or directly from POS/Takeaway)
+  // Admin-only: change / transfer an active table session and its unbilled orders to another table
+  app.post('/api/tables/:tableId/transfer', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+    const sourceTable = state.tables.find((t) => t.id === req.params.tableId);
+    if (!sourceTable) return res.status(404).json({ error: 'Source table not found.' });
+
+    const targetTableId =
+      typeof req.body?.targetTableId === 'string' ? req.body.targetTableId.trim() : '';
+    const targetTable = state.tables.find((t) => t.id === targetTableId);
+    if (!targetTable) return res.status(404).json({ error: 'Target table not found.' });
+    if (sourceTable.id === targetTable.id) {
+      return res.status(400).json({ error: 'Please select a different destination table.' });
+    }
+    const targetHasActiveOrders = state.orders.some(
+      (o) => o.tableId === targetTable.id && !o.billed && o.status !== 'cancelled'
+    );
+    if (targetTable.status !== 'available' || targetHasActiveOrders) {
+      return res.status(400).json({
+        error: `${targetTable.name} is currently occupied. Please release or bill it first.`,
+      });
+    }
+
+    let movedOrders = 0;
+    let hasNewOrder = false;
+    state.orders.forEach((o) => {
+      if (o.tableId === sourceTable.id && !o.billed && o.status !== 'cancelled') {
+        o.tableId = targetTable.id;
+        o.tableName = targetTable.name;
+        movedOrders += 1;
+        if (o.status === 'new') hasNewOrder = true;
+      }
+    });
+
+    targetTable.status = hasNewOrder ? 'new_order' : 'occupied';
+    targetTable.pin = sourceTable.pin || generatePin();
+    targetTable.sessionStartedAt = sourceTable.sessionStartedAt || new Date().toISOString();
+    targetTable.customerName = sourceTable.customerName;
+    targetTable.customerPhone = sourceTable.customerPhone;
+
+    sourceTable.status = 'available';
+    sourceTable.pin = null;
+    sourceTable.sessionStartedAt = null;
+    sourceTable.customerName = undefined;
+    sourceTable.customerPhone = undefined;
+
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'TABLE_TRANSFERRED',
+      entityType: 'table',
+      entityId: targetTable.id,
+      summary: `Moved ${sourceTable.name} to ${targetTable.name} (${movedOrders} active order(s))`,
+      previousValue: sourceTable.name,
+      newValue: targetTable.name,
+    });
+
+    syncHotel(hotelId, state);
+    return res.json({ sourceTable, targetTable, movedOrders });
+  });
+
+  // Place order (Guest QR Menu with PIN + Geofence OR authenticated Staff/Manager POS)
   app.post('/api/orders', (req, res) => {
+    const authUser = getAuthUser(req);
+    const requestedHotel =
+      typeof req.body?.hotelId === 'string' && req.body.hotelId.trim()
+        ? req.body.hotelId.trim()
+        : PRIMARY_HOTEL_ID;
+    const hotelId = authUser
+      ? resolveScopedHotelId(req, authUser)
+      : saas.getTenant(requestedHotel)
+        ? requestedHotel
+        : PRIMARY_HOTEL_ID;
+
+    const tenant = saas.getTenant(hotelId);
+    if (!tenant) {
+      return res.status(404).json({ error: 'Restaurant workspace not found.' });
+    }
+    const { subscriptionStatus } = computeSubscriptionStatus(tenant);
+    if (!authUser && (subscriptionStatus === 'suspended' || subscriptionStatus === 'expired')) {
+      return res.status(403).json({
+        error: 'QR ordering is currently unavailable for this restaurant. Please check with staff.',
+      });
+    }
+
+    const state = saas.getHotelState(hotelId);
     const {
       tableId,
       orderType = 'dine_in',
@@ -601,7 +985,9 @@ async function startServer() {
       customerPhone = '',
       cookingInstructions = '',
       pin,
-      bypassPin = false,
+      bypassPin: requestedBypassPin = false,
+      customerLat,
+      customerLng,
       items,
     } = req.body as {
       tableId?: string | null;
@@ -611,11 +997,62 @@ async function startServer() {
       cookingInstructions?: string;
       pin?: string;
       bypassPin?: boolean;
+      customerLat?: unknown;
+      customerLng?: unknown;
       items?: { menuItemId: string; qty: number }[];
     };
 
+    // Only authenticated staff/managers can bypass guest Table PIN and geofence
+    const bypassPin = Boolean(authUser && requestedBypassPin);
+
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'Please add at least one item to your order.' });
+    }
+
+    if (
+      !bypassPin &&
+      state.settings.geofenceEnabled &&
+      isValidLatitude(state.settings.restaurantLat) &&
+      isValidLongitude(state.settings.restaurantLng)
+    ) {
+      const parsedLat =
+        customerLat === null || customerLat === undefined || customerLat === ''
+          ? NaN
+          : Number(customerLat);
+      const parsedLng =
+        customerLng === null || customerLng === undefined || customerLng === ''
+          ? NaN
+          : Number(customerLng);
+
+      if (!isValidLatitude(parsedLat) || !isValidLongitude(parsedLng)) {
+        return res.status(403).json({
+          error:
+            'Location verification is required. Please enable GPS access to confirm you are near the restaurant before booking.',
+        });
+      }
+
+      const allowedRadius = clampGeofenceRadius(
+        state.settings.geofenceRadiusMeters,
+        DEFAULT_GEOFENCE_RADIUS_METERS
+      );
+      const distanceMeters = Math.round(
+        calculateDistanceMeters(
+          parsedLat,
+          parsedLng,
+          state.settings.restaurantLat,
+          state.settings.restaurantLng
+        )
+      );
+
+      if (distanceMeters > allowedRadius) {
+        return res.status(403).json({
+          error: `Outside booking zone: You are ${formatDistanceLabel(
+            distanceMeters
+          )} away. QR bookings are only allowed within ${formatDistanceLabel(
+            allowedRadius
+          )} of ${state.settings.name}.`,
+        });
+      }
     }
 
     let resolvedTable: TableEntity | undefined;
@@ -627,7 +1064,8 @@ async function startServer() {
       if (!bypassPin) {
         if (!resolvedTable.pin || resolvedTable.status === 'available') {
           return res.status(403).json({
-            error: 'This table session is not active yet. Please ask your waiter to unlock the table and share the 3-digit PIN.',
+            error:
+              'This table session is not active yet. Please ask your waiter to unlock the table and share the 3-digit PIN.',
           });
         }
         if (String(pin ?? '').trim() !== resolvedTable.pin) {
@@ -644,7 +1082,7 @@ async function startServer() {
 
     const orderItems: OrderItem[] = [];
     for (const entry of items) {
-      const menuItem = state.menu.find((m) => m.id === entry.menuItemId);
+      const menuItem = state.menu.find((m) => m.id === entry.menuItemId && !m.deleted);
       const qty = Math.max(1, Math.min(50, Math.floor(Number(entry.qty) || 0)));
       if (menuItem && qty > 0) {
         orderItems.push({
@@ -669,6 +1107,7 @@ async function startServer() {
 
     const newOrder: Order = {
       id: `ord-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      hotelId,
       orderNumber: `KOT-${nextNum}`,
       tableId: resolvedTable ? resolvedTable.id : null,
       tableName: resolvedTable ? resolvedTable.name : `Takeaway #${nextNum - 1000}`,
@@ -694,6 +1133,7 @@ async function startServer() {
     const orderSummary = orderItems.map((i) => `${i.name} ×${i.qty}`).join(', ');
     const orderMsg: TableMessage = {
       id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      hotelId,
       tableId: resolvedTable ? resolvedTable.id : null,
       tableName: newOrder.tableName,
       type: 'order',
@@ -705,21 +1145,37 @@ async function startServer() {
     state.messages.unshift(orderMsg);
     state.messages = state.messages.slice(0, 100);
 
-    saveStore(state);
-    broadcast({ type: 'state:sync', state });
-    broadcast({ type: 'order:new', order: newOrder, tableName: newOrder.tableName });
-    broadcast({ type: 'message:new', message: orderMsg });
+    saas.appendAuditLog({
+      hotelId,
+      actorName: authUser ? authUser.name : cleanName,
+      actorRole: authUser ? authUser.role : 'guest',
+      action: 'ORDER_CREATED',
+      entityType: 'order',
+      entityId: newOrder.id,
+      summary: `${newOrder.tableName} · ${newOrder.orderNumber} (${state.settings.currencySymbol}${subtotal})`,
+    });
+
+    const synced = syncHotel(hotelId, state);
+    broadcastToHotel(hotelId, { type: 'order:new', order: newOrder, tableName: newOrder.tableName });
+    broadcastToHotel(hotelId, { type: 'message:new', message: orderMsg });
+    void synced;
 
     return res.status(201).json(newOrder);
   });
 
-  // Notify dashboard immediately when a guest scans a table QR code on their mobile
   app.post('/api/tables/:tableId/scanned', (req, res) => {
+    const requestedHotel =
+      typeof req.body?.hotelId === 'string' && req.body.hotelId.trim()
+        ? req.body.hotelId.trim()
+        : PRIMARY_HOTEL_ID;
+    const hotelId = saas.getTenant(requestedHotel) ? requestedHotel : PRIMARY_HOTEL_ID;
+    const state = saas.getHotelState(hotelId);
     const table = state.tables.find((t) => t.id === req.params.tableId);
     if (!table) return res.status(404).json({ error: 'Table not found' });
 
     const msg: TableMessage = {
       id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      hotelId,
       tableId: table.id,
       tableName: table.name,
       type: 'scan',
@@ -731,14 +1187,19 @@ async function startServer() {
     state.messages.unshift(msg);
     state.messages = state.messages.slice(0, 100);
 
-    saveStore(state);
-    broadcast({ type: 'state:sync', state });
-    broadcast({ type: 'message:new', message: msg });
+    syncHotel(hotelId, state);
+    broadcastToHotel(hotelId, { type: 'message:new', message: msg });
     return res.status(201).json(msg);
   });
 
-  // Guest live message / service request from mobile QR page
   app.post('/api/messages', (req, res) => {
+    const requestedHotel =
+      typeof req.body?.hotelId === 'string' && req.body.hotelId.trim()
+        ? req.body.hotelId.trim()
+        : PRIMARY_HOTEL_ID;
+    const hotelId = saas.getTenant(requestedHotel) ? requestedHotel : PRIMARY_HOTEL_ID;
+    const state = saas.getHotelState(hotelId);
+
     const {
       tableId = null,
       senderName = 'Table Guest',
@@ -757,6 +1218,7 @@ async function startServer() {
     const table = tableId ? state.tables.find((t) => t.id === tableId) : undefined;
     const msg: TableMessage = {
       id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      hotelId,
       tableId: table ? table.id : null,
       tableName: table ? table.name : 'Guest',
       type: type === 'service_request' ? 'service_request' : 'guest_message',
@@ -769,22 +1231,28 @@ async function startServer() {
     state.messages.unshift(msg);
     state.messages = state.messages.slice(0, 100);
 
-    saveStore(state);
-    broadcast({ type: 'state:sync', state });
-    broadcast({ type: 'message:new', message: msg });
+    syncHotel(hotelId, state);
+    broadcastToHotel(hotelId, { type: 'message:new', message: msg });
     return res.status(201).json(msg);
   });
 
-  app.patch('/api/messages/mark-read', (_req, res) => {
+  app.patch('/api/messages/mark-read', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     state.messages.forEach((m) => {
       m.read = true;
     });
-    syncAll();
+    syncHotel(hotelId, state);
     return res.json({ ok: true });
   });
 
-  // Update order status (new -> preparing -> ready -> served -> cancelled)
   app.patch('/api/orders/:orderId/status', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     const order = state.orders.find((o) => o.id === req.params.orderId);
     if (!order) return res.status(404).json({ error: 'Order not found' });
 
@@ -794,9 +1262,19 @@ async function startServer() {
       return res.status(400).json({ error: 'Invalid status' });
     }
 
+    const prevStatus = order.status;
     order.status = nextStatus;
 
-    // If no remaining 'new' unbilled orders on that table, clear blue alert
+    if (nextStatus === 'cancelled') {
+      const reason =
+        typeof req.body?.cancelReason === 'string' && req.body.cancelReason.trim()
+          ? req.body.cancelReason.trim().slice(0, 180)
+          : 'Cancelled by staff';
+      order.cancelReason = reason;
+      order.cancelledBy = user.name;
+      order.cancelledAt = new Date().toISOString();
+    }
+
     if (order.tableId) {
       const table = state.tables.find((t) => t.id === order.tableId);
       if (table && table.status === 'new_order') {
@@ -808,6 +1286,19 @@ async function startServer() {
         }
       }
     }
+
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: nextStatus === 'cancelled' ? 'ORDER_CANCELLED' : 'ORDER_STATUS_UPDATED',
+      entityType: 'order',
+      entityId: order.id,
+      summary: `${order.orderNumber} (${order.tableName}) marked ${nextStatus}`,
+      reason: order.cancelReason,
+      previousValue: prevStatus,
+      newValue: nextStatus,
+    });
 
     const statusCopy: Record<OrderStatus, { title: string; message: string }> = {
       new: {
@@ -834,6 +1325,7 @@ async function startServer() {
 
     const notification: ClientOrderNotification = {
       id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      hotelId,
       tableId: order.tableId,
       tableName: order.tableName,
       orderNumber: order.orderNumber,
@@ -843,14 +1335,18 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
 
-    saveStore(state);
-    broadcast({ type: 'state:sync', state });
-    broadcast({ type: 'order:status', notification });
+    syncHotel(hotelId, state);
+    broadcastToHotel(hotelId, { type: 'order:status', notification });
     return res.json(order);
   });
 
-  // Settle Bill & Close Session (Dine-In table or Takeaway order)
+  // Settle Bill & Close Session
   app.post('/api/bills', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+
     const {
       tableId = null,
       orderIds,
@@ -890,16 +1386,12 @@ async function startServer() {
       return res.status(400).json({ error: 'No active unbilled items found to generate a bill.' });
     }
 
-    // Aggregate identical items across orders
     const itemMap = new Map<string, OrderItem>();
     for (const ord of matchingOrders) {
       for (const item of ord.items) {
         const existing = itemMap.get(item.menuItemId);
-        if (existing) {
-          existing.qty += item.qty;
-        } else {
-          itemMap.set(item.menuItemId, { ...item });
-        }
+        if (existing) existing.qty += item.qty;
+        else itemMap.set(item.menuItemId, { ...item });
       }
     }
 
@@ -929,18 +1421,13 @@ async function startServer() {
     const grandTotal = taxable + taxAmount;
 
     const resolvedName =
-      customerName ||
-      table?.customerName ||
-      matchingOrders[0]?.customerName ||
-      'Walk-in Guest';
+      customerName || table?.customerName || matchingOrders[0]?.customerName || 'Walk-in Guest';
     const resolvedPhone =
-      customerPhone ||
-      table?.customerPhone ||
-      matchingOrders[0]?.customerPhone ||
-      '';
+      customerPhone || table?.customerPhone || matchingOrders[0]?.customerPhone || '';
 
     const bill: Bill = {
       id: `bill-${Date.now()}`,
+      hotelId,
       billNumber: `INV-${2605 + state.bills.length}`,
       tableId: table ? table.id : null,
       tableName: table ? table.name : matchingOrders[0]?.tableName || 'Takeaway',
@@ -963,15 +1450,11 @@ async function startServer() {
 
     state.bills.unshift(bill);
 
-    // Mark orders billed & served
     for (const ord of matchingOrders) {
       ord.billed = true;
-      if (ord.status !== 'cancelled') {
-        ord.status = 'served';
-      }
+      if (ord.status !== 'cancelled') ord.status = 'served';
     }
 
-    // Clear table session
     if (table) {
       table.status = 'available';
       table.pin = null;
@@ -980,7 +1463,6 @@ async function startServer() {
       table.customerPhone = undefined;
     }
 
-    // Update or create customer CRM record
     if (resolvedName && resolvedName !== 'Walk-in Guest' && resolvedName !== 'Guest') {
       const existingCust = state.customers.find(
         (c) =>
@@ -995,6 +1477,7 @@ async function startServer() {
       } else {
         state.customers.unshift({
           id: `cust-${Date.now()}`,
+          hotelId,
           name: resolvedName,
           phone: resolvedPhone || 'Not provided',
           visits: 1,
@@ -1004,8 +1487,19 @@ async function startServer() {
       }
     }
 
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'BILL_SETTLED',
+      entityType: 'bill',
+      entityId: bill.id,
+      summary: `Settled ${bill.billNumber} (${bill.tableName}) for ${state.settings.currencySymbol}${grandTotal} via ${paymentMethod}`,
+    });
+
     const billNotification: ClientOrderNotification = {
       id: `notif-bill-${Date.now()}`,
+      hotelId,
       tableId: bill.tableId,
       tableName: bill.tableName,
       orderNumber: bill.billNumber,
@@ -1015,20 +1509,62 @@ async function startServer() {
       createdAt: bill.settledAt,
     };
 
-    saveStore(state);
-    broadcast({ type: 'state:sync', state });
-    broadcast({ type: 'order:status', notification: billNotification });
+    syncHotel(hotelId, state);
+    broadcastToHotel(hotelId, { type: 'order:status', notification: billNotification });
     return res.status(201).json(bill);
   });
 
-  // Menu CRUD
+  // Soft-void a settled bill with mandatory audit trail
+  app.post('/api/bills/:billId/void', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+    const bill = state.bills.find((b) => b.id === req.params.billId);
+    if (!bill) return res.status(404).json({ error: 'Bill not found' });
+    if (bill.voided) return res.status(400).json({ error: 'This bill is already voided.' });
+
+    const reason = String(req.body?.reason || '').trim().slice(0, 180);
+    if (reason.length < 3) {
+      return res.status(400).json({ error: 'Please provide a reason before voiding a bill.' });
+    }
+
+    bill.voided = true;
+    bill.voidReason = reason;
+    bill.voidedAt = new Date().toISOString();
+    bill.voidedBy = user.name;
+
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'BILL_VOIDED',
+      entityType: 'bill',
+      entityId: bill.id,
+      summary: `Voided ${bill.billNumber} (${state.settings.currencySymbol}${bill.grandTotal})`,
+      reason,
+      previousValue: `${state.settings.currencySymbol}${bill.grandTotal} (Settled)`,
+      newValue: 'VOIDED',
+    });
+
+    syncHotel(hotelId, state);
+    return res.json(bill);
+  });
+
+  // Menu CRUD (Hotel Manager / Super Admin only, with soft-delete + price audit)
   app.post('/api/menu', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+
     const { name, category, price, isVeg = true, isChefSpecial = false, description = '' } = req.body;
     if (!name || !category || Number(price) <= 0) {
       return res.status(400).json({ error: 'Name, category, and valid price are required.' });
     }
     const item: MenuItem = {
       id: `item-${Date.now()}`,
+      hotelId,
       name: String(name).trim().slice(0, 80),
       category: String(category).trim().slice(0, 40),
       price: Math.round(Number(price)),
@@ -1038,68 +1574,257 @@ async function startServer() {
       description: String(description).trim().slice(0, 180),
     };
     state.menu.push(item);
-    syncAll();
+
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'MENU_CREATED',
+      entityType: 'menu',
+      entityId: item.id,
+      summary: `Added dish "${item.name}" at ${state.settings.currencySymbol}${item.price}`,
+    });
+
+    syncHotel(hotelId, state);
     return res.status(201).json(item);
   });
 
   app.patch('/api/menu/:id', (req, res) => {
-    const item = state.menu.find((m) => m.id === req.params.id);
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+    const item = state.menu.find((m) => m.id === req.params.id && !m.deleted);
     if (!item) return res.status(404).json({ error: 'Menu item not found' });
-    if (typeof req.body.name === 'string') item.name = req.body.name.trim().slice(0, 80);
-    if (typeof req.body.category === 'string') item.category = req.body.category.trim().slice(0, 40);
-    if (typeof req.body.price === 'number' && req.body.price > 0) item.price = Math.round(req.body.price);
+
+    const prevName = item.name;
+    const prevPrice = item.price;
+    if (typeof req.body.name === 'string' && req.body.name.trim()) {
+      item.name = req.body.name.trim().slice(0, 80);
+    }
+    if (typeof req.body.category === 'string' && req.body.category.trim()) {
+      item.category = req.body.category.trim().slice(0, 40);
+    }
+    if (typeof req.body.price === 'number' && req.body.price > 0) {
+      item.price = Math.round(req.body.price);
+    }
     if (typeof req.body.isVeg === 'boolean') item.isVeg = req.body.isVeg;
     if (typeof req.body.isChefSpecial === 'boolean') item.isChefSpecial = req.body.isChefSpecial;
     if (typeof req.body.inStock === 'boolean') item.inStock = req.body.inStock;
     if (typeof req.body.description === 'string') item.description = req.body.description.trim().slice(0, 180);
-    syncAll();
+
+    if (item.price !== prevPrice) {
+      saas.appendAuditLog({
+        hotelId,
+        actorName: user.name,
+        actorRole: user.role,
+        action: 'MENU_PRICE_UPDATED',
+        entityType: 'menu',
+        entityId: item.id,
+        summary: `Updated price of "${item.name}"`,
+        previousValue: `${state.settings.currencySymbol}${prevPrice}`,
+        newValue: `${state.settings.currencySymbol}${item.price}`,
+      });
+    } else if (item.name !== prevName) {
+      saas.appendAuditLog({
+        hotelId,
+        actorName: user.name,
+        actorRole: user.role,
+        action: 'MENU_ITEM_UPDATED',
+        entityType: 'menu',
+        entityId: item.id,
+        summary: `Renamed dish "${prevName}" to "${item.name}"`,
+        previousValue: prevName,
+        newValue: item.name,
+      });
+    }
+
+    syncHotel(hotelId, state);
     return res.json(item);
   });
 
+  // Soft-delete menu item (preserves record for audit & mismatch protection)
   app.delete('/api/menu/:id', (req, res) => {
-    const prevLen = state.menu.length;
-    state.menu = state.menu.filter((m) => m.id !== req.params.id);
-    if (state.menu.length === prevLen) return res.status(404).json({ error: 'Menu item not found' });
-    syncAll();
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+    const item = state.menu.find((m) => m.id === req.params.id && !m.deleted);
+    if (!item) return res.status(404).json({ error: 'Menu item not found' });
+
+    item.deleted = true;
+    item.inStock = false;
+    item.deletedAt = new Date().toISOString();
+
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'MENU_ARCHIVED',
+      entityType: 'menu',
+      entityId: item.id,
+      summary: `Archived dish "${item.name}" (${state.settings.currencySymbol}${item.price})`,
+    });
+
+    syncHotel(hotelId, state);
     return res.json({ deleted: true });
   });
 
   // Staff & Attendance
   app.post('/api/staff', (req, res) => {
-    const { name, role = 'Waiter', phone = '', shift = 'Full Day', salary = 15000 } = req.body;
-    if (!name) return res.status(400).json({ error: 'Staff name is required' });
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+
+    const {
+      name,
+      role = 'Waiter',
+      phone = '',
+      shift = 'Full Day',
+      salary = 15000,
+      joinedAt,
+      notes = '',
+    } = req.body;
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Staff name is required' });
+    }
+    const cleanRole: StaffMember['role'] =
+      role === 'Owner' || role === 'Manager' || role === 'Chef' || role === 'Cashier'
+        ? role
+        : 'Waiter';
     const member: StaffMember = {
       id: `st-${Date.now()}`,
+      hotelId,
       name: String(name).trim().slice(0, 60),
-      role,
+      role: cleanRole,
       phone: String(phone).trim().slice(0, 20),
       shift: String(shift).trim().slice(0, 40),
       checkedIn: false,
       lastCheckIn: null,
       salary: Math.max(0, Math.round(Number(salary) || 0)),
+      presentDays: 0,
+      attendanceDates: [],
+      joinedAt:
+        typeof joinedAt === 'string' && joinedAt.trim()
+          ? joinedAt.trim().slice(0, 10)
+          : new Date().toISOString().slice(0, 10),
+      notes: String(notes || '').trim().slice(0, 200),
     };
     state.staff.push(member);
-    syncAll();
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'STAFF_ADDED',
+      entityType: 'staff',
+      entityId: member.id,
+      summary: `Added staff member "${member.name}" (${member.role}, ₹${member.salary}/mo)`,
+    });
+    syncHotel(hotelId, state);
     return res.status(201).json(member);
   });
 
+  app.patch('/api/staff/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+    const member = state.staff.find((s) => s.id === req.params.id);
+    if (!member) return res.status(404).json({ error: 'Staff member not found' });
+
+    const { name, role, phone, shift, salary, presentDays, joinedAt, notes } = req.body || {};
+    if (name !== undefined) {
+      const cleanName = String(name).trim().slice(0, 60);
+      if (!cleanName) return res.status(400).json({ error: 'Staff name cannot be empty' });
+      member.name = cleanName;
+    }
+    if (role === 'Owner' || role === 'Manager' || role === 'Chef' || role === 'Waiter' || role === 'Cashier') {
+      member.role = role;
+    }
+    if (phone !== undefined) member.phone = String(phone).trim().slice(0, 20);
+    if (shift !== undefined) member.shift = String(shift).trim().slice(0, 40);
+    if (salary !== undefined && Number.isFinite(Number(salary))) {
+      member.salary = Math.max(0, Math.round(Number(salary)));
+    }
+    if (presentDays !== undefined && Number.isFinite(Number(presentDays))) {
+      member.presentDays = Math.max(0, Math.round(Number(presentDays)));
+    }
+    if (joinedAt !== undefined) member.joinedAt = String(joinedAt).trim().slice(0, 10);
+    if (notes !== undefined) member.notes = String(notes).trim().slice(0, 200);
+
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'STAFF_UPDATED',
+      entityType: 'staff',
+      entityId: member.id,
+      summary: `Updated staff details for "${member.name}" (${member.role}, ₹${member.salary}/mo, ${member.presentDays ?? 0}d present)`,
+    });
+    syncHotel(hotelId, state);
+    return res.json(member);
+  });
+
+  app.delete('/api/staff/:id', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+    const idx = state.staff.findIndex((s) => s.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: 'Staff member not found' });
+    const [removed] = state.staff.splice(idx, 1);
+
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'STAFF_REMOVED',
+      entityType: 'staff',
+      entityId: removed.id,
+      summary: `Removed staff member "${removed.name}" (${removed.role})`,
+    });
+    syncHotel(hotelId, state);
+    return res.json({ deleted: true });
+  });
+
   app.post('/api/staff/:id/toggle-attendance', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     const member = state.staff.find((s) => s.id === req.params.id);
     if (!member) return res.status(404).json({ error: 'Staff member not found' });
     member.checkedIn = !member.checkedIn;
     if (member.checkedIn) {
-      member.lastCheckIn = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      const todayDate = nowIso.slice(0, 10);
+      member.lastCheckIn = nowIso;
+      const dates = Array.isArray(member.attendanceDates) ? [...member.attendanceDates] : [];
+      if (!dates.includes(todayDate)) {
+        dates.unshift(todayDate);
+        member.attendanceDates = dates.slice(0, 90);
+        member.presentDays = Math.max(member.presentDays ?? 0, 0) + 1;
+      } else {
+        member.presentDays = Math.max(member.presentDays ?? dates.length, dates.length);
+      }
     }
-    syncAll();
+    syncHotel(hotelId, state);
     return res.json(member);
   });
 
   // Offers
   app.post('/api/offers', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+
     const { code, title, description = '', discountType = 'percent', value = 10, minOrder = 200 } = req.body;
     if (!code || !title) return res.status(400).json({ error: 'Offer code and title are required' });
     const offer: Offer = {
       id: `off-${Date.now()}`,
+      hotelId,
       code: String(code).trim().toUpperCase().slice(0, 20),
       title: String(title).trim().slice(0, 80),
       description: String(description).trim().slice(0, 160),
@@ -1109,20 +1834,30 @@ async function startServer() {
       active: true,
     };
     state.offers.unshift(offer);
-    syncAll();
+    syncHotel(hotelId, state);
     return res.status(201).json(offer);
   });
 
   app.patch('/api/offers/:id/toggle', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     const offer = state.offers.find((o) => o.id === req.params.id);
     if (!offer) return res.status(404).json({ error: 'Offer not found' });
     offer.active = !offer.active;
-    syncAll();
+    syncHotel(hotelId, state);
     return res.json(offer);
   });
 
   // Restaurant Settings
   app.patch('/api/settings', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+
+    const nextSettings: RestaurantSettings = { ...state.settings };
     const allowed: (keyof RestaurantSettings)[] = [
       'name',
       'tagline',
@@ -1137,49 +1872,109 @@ async function startServer() {
       'upiName',
       'currencySymbol',
       'googleSheetUrl',
+      'geofenceEnabled',
+      'restaurantLat',
+      'restaurantLng',
+      'geofenceRadiusMeters',
     ];
     for (const key of allowed) {
       if (req.body[key] !== undefined) {
         if (key === 'gstRate') {
-          state.settings.gstRate = Math.max(0, Math.min(28, Number(req.body[key]) || 0));
+          nextSettings.gstRate = Math.max(0, Math.min(28, Number(req.body[key]) || 0));
         } else if (key === 'qrMode') {
           const val = req.body[key];
           if (val === 'whatsapp' || val === 'sms' || val === 'menu') {
-            state.settings.qrMode = val;
+            nextSettings.qrMode = val;
           }
         } else if (key === 'whatsappNumber') {
-          state.settings.whatsappNumber = String(req.body[key]).replace(/[^\d+]/g, '').slice(0, 20);
+          nextSettings.whatsappNumber = String(req.body[key]).replace(/[^\d+]/g, '').slice(0, 20);
         } else if (key === 'publicAppUrl') {
-          state.settings.publicAppUrl = String(req.body[key]).trim().replace(/\/+$/, '').slice(0, 240);
+          nextSettings.publicAppUrl = String(req.body[key]).trim().replace(/\/+$/, '').slice(0, 240);
         } else if (key === 'googleSheetUrl') {
           const rawUrl = String(req.body[key] || '').trim().slice(0, 300);
           if (!rawUrl) {
-            state.settings.googleSheetUrl = '';
+            nextSettings.googleSheetUrl = '';
           } else {
             try {
               const parsed = new URL(rawUrl);
               if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-                state.settings.googleSheetUrl = rawUrl;
+                nextSettings.googleSheetUrl = rawUrl;
               }
             } catch {
-              // Ignore malformed URLs
+              // Ignore malformed URL
             }
           }
+        } else if (key === 'geofenceEnabled') {
+          nextSettings.geofenceEnabled = Boolean(req.body[key]);
+        } else if (key === 'restaurantLat') {
+          const val = req.body[key];
+          if (val === null || val === '') {
+            nextSettings.restaurantLat = null;
+          } else {
+            const lat = Number(val);
+            if (!isValidLatitude(lat)) {
+              return res.status(400).json({ error: 'Latitude must be between -90 and 90.' });
+            }
+            nextSettings.restaurantLat = Number(lat.toFixed(6));
+          }
+        } else if (key === 'restaurantLng') {
+          const val = req.body[key];
+          if (val === null || val === '') {
+            nextSettings.restaurantLng = null;
+          } else {
+            const lng = Number(val);
+            if (!isValidLongitude(lng)) {
+              return res.status(400).json({ error: 'Longitude must be between -180 and 180.' });
+            }
+            nextSettings.restaurantLng = Number(lng.toFixed(6));
+          }
+        } else if (key === 'geofenceRadiusMeters') {
+          nextSettings.geofenceRadiusMeters = clampGeofenceRadius(
+            req.body[key],
+            state.settings.geofenceRadiusMeters ?? DEFAULT_GEOFENCE_RADIUS_METERS
+          );
         } else {
-          (state.settings[key] as string) = String(req.body[key]).trim().slice(0, 140);
+          (nextSettings[key] as string) = String(req.body[key]).trim().slice(0, 140);
         }
       }
     }
-    syncAll();
+
+    if (
+      nextSettings.geofenceEnabled &&
+      (!isValidLatitude(nextSettings.restaurantLat) || !isValidLongitude(nextSettings.restaurantLng))
+    ) {
+      return res.status(400).json({
+        error:
+          'Please capture or enter valid restaurant GPS coordinates before enabling Nearby Location Security.',
+      });
+    }
+
+    state.settings = nextSettings;
+    saas.appendAuditLog({
+      hotelId,
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'SETTINGS_UPDATED',
+      entityType: 'settings',
+      entityId: hotelId,
+      summary: `Updated restaurant profile & security settings`,
+    });
+    syncHotel(hotelId, state);
     return res.json(state.settings);
   });
 
   // Add a new Table
   app.post('/api/tables', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+
     const { name, zone = 'dining', capacity = 4, baseCharge = 0 } = req.body;
     const nextNum = state.tables.reduce((max, t) => Math.max(max, t.number), 0) + 1;
     const table: TableEntity = {
       id: `${zone}-${Date.now()}`,
+      hotelId,
       number: nextNum,
       name: String(name || `Table ${nextNum}`).trim().slice(0, 40),
       zone: zone === 'lounge' ? 'lounge' : 'dining',
@@ -1190,28 +1985,66 @@ async function startServer() {
       sessionStartedAt: null,
     };
     state.tables.push(table);
-    syncAll();
+    syncHotel(hotelId, state);
     return res.status(201).json(table);
   });
 
-  // Reset demo data
-  app.post('/api/reset-demo', (_req, res) => {
-    jsonDb.createBackup(state, 'pre-reset');
-    state = makeInitialState();
-    syncAll();
-    return res.json(state);
+  // Reset demo data (for current hotel)
+  app.post('/api/reset-demo', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const db = saas.getHotelDb(hotelId);
+    const current = saas.getHotelState(hotelId);
+    db.createBackup(current, 'pre-reset');
+    if (hotelId === PRIMARY_HOTEL_ID) {
+      const fresh = syncHotel(hotelId, makePrimaryInitialState());
+      return res.json(fresh);
+    }
+    return res.json(current);
   });
 
-  // --- STRUCTURED JSON DATABASE ROUTES ---
-
-  // Get JSON database file summary, collection stats, and snapshot backups
-  app.get('/api/database', (_req, res) => {
-    return res.json(jsonDb.getSummary(state));
+  // --- DATA SAFETY, BACKUP & AUDIT ROUTES ---
+  app.get('/api/hotel/safety', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    return res.json(saas.getHotelSafetySummary(hotelId));
   });
 
-  // Export complete database as a downloadable .json file
-  app.get('/api/database/export', (_req, res) => {
-    const fileName = `dineqr-database-${new Date().toISOString().slice(0, 10)}.json`;
+  app.post('/api/hotel/backup', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    return res.status(201).json(saas.triggerHotelBackup(hotelId, user.name));
+  });
+
+  app.get('/api/hotel/report-csv', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+    const csv = buildDailyReportCsv(state);
+    const fileName = `${hotelId}-sales-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    return res.send(csv);
+  });
+
+  // --- STRUCTURED JSON DATABASE ROUTES (Strictly hotel_id scoped) ---
+  app.get('/api/database', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    return res.json(saas.getHotelDb(hotelId).getSummary(saas.getHotelState(hotelId)));
+  });
+
+  app.get('/api/database/export', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
+    const fileName = `${hotelId}-database-${new Date().toISOString().slice(0, 10)}.json`;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     return res.send(
@@ -1219,7 +2052,8 @@ async function startServer() {
         {
           _meta: {
             engine: 'DineQR JSON Database',
-            version: '1.0',
+            hotelId,
+            version: '2.0',
             exportedAt: new Date().toISOString(),
           },
           ...state,
@@ -1230,12 +2064,15 @@ async function startServer() {
     );
   });
 
-  // Read a single JSON collection file
   app.get('/api/database/collections/:collection', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
     const { collection } = req.params;
     if (!isValidCollectionName(collection)) {
       return res.status(400).json({ error: 'Unknown JSON collection.' });
     }
+    const hotelId = resolveScopedHotelId(req, user);
+    const state = saas.getHotelState(hotelId);
     return res.json({
       collection,
       fileName: `${collection}.json`,
@@ -1243,47 +2080,76 @@ async function startServer() {
     });
   });
 
-  // Update a single JSON collection directly from the JSON Database editor
   app.put('/api/database/collections/:collection', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
     const { collection } = req.params;
     if (!isValidCollectionName(collection)) {
       return res.status(400).json({ error: 'Unknown JSON collection.' });
     }
     try {
+      const hotelId = resolveScopedHotelId(req, user);
+      const db = saas.getHotelDb(hotelId);
+      const current = saas.getHotelState(hotelId);
       const payload = req.body && 'data' in req.body ? req.body.data : req.body;
-      state = jsonDb.updateCollection(state, collection, payload);
-      broadcast({ type: 'state:sync', state });
+      const updated = db.updateCollection(current, collection, payload);
+      const synced = saas.setHotelStateFromDb(hotelId, updated);
+      broadcastToHotel(hotelId, { type: 'state:sync', state: synced });
+      saas.appendAuditLog({
+        hotelId,
+        actorName: user.name,
+        actorRole: user.role,
+        action: 'JSON_COLLECTION_EDITED',
+        entityType: 'backup',
+        entityId: collection,
+        summary: `Updated ${collection}.json directly`,
+      });
       return res.json({
         ok: true,
         collection,
-        summary: jsonDb.getSummary(state),
+        summary: db.getSummary(synced),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Invalid JSON payload.';
-      return res.status(400).json({ error: message });
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid JSON payload.' });
     }
   });
 
-  // Import a full JSON database backup file
   app.post('/api/database/import', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
     try {
-      state = jsonDb.importDatabase(state, req.body);
-      broadcast({ type: 'state:sync', state });
+      const hotelId = resolveScopedHotelId(req, user);
+      const db = saas.getHotelDb(hotelId);
+      const current = saas.getHotelState(hotelId);
+      const imported = db.importDatabase(current, req.body);
+      const synced = saas.setHotelStateFromDb(hotelId, imported);
+      broadcastToHotel(hotelId, { type: 'state:sync', state: synced });
+      saas.appendAuditLog({
+        hotelId,
+        actorName: user.name,
+        actorRole: user.role,
+        action: 'JSON_DATABASE_RESTORED',
+        entityType: 'backup',
+        entityId: hotelId,
+        summary: `Restored database from JSON import`,
+      });
       return res.json({
         ok: true,
-        summary: jsonDb.getSummary(state),
+        summary: db.getSummary(synced),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not import JSON database.';
-      return res.status(400).json({ error: message });
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not import JSON database.' });
     }
   });
 
-  // Export full database as a multi-sheet Excel (.xlsx) workbook
-  app.get('/api/database/export-excel', async (_req, res) => {
+  app.get('/api/database/export-excel', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
     try {
-      const buffer = await jsonDb.buildExcelBuffer(state);
-      const fileName = `dineqr-database-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const hotelId = resolveScopedHotelId(req, user);
+      const db = saas.getHotelDb(hotelId);
+      const buffer = await db.buildExcelBuffer(saas.getHotelState(hotelId));
+      const fileName = `${hotelId}-database-${new Date().toISOString().slice(0, 10)}.xlsx`;
       res.setHeader(
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -1291,12 +2157,10 @@ async function startServer() {
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
       return res.send(buffer);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not generate Excel file.';
-      return res.status(500).json({ error: message });
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Could not generate Excel file.' });
     }
   });
 
-  // Upload & restore full database from an Excel (.xlsx) workbook
   app.post(
     '/api/database/import-excel',
     express.raw({
@@ -1307,52 +2171,240 @@ async function startServer() {
       limit: '5mb',
     }),
     async (req, res) => {
+      const user = requireAuth(req, res);
+      if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
       try {
         if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
           return res.status(400).json({ error: 'Please upload a valid .xlsx Excel file.' });
         }
-        state = await jsonDb.importExcelBuffer(state, req.body);
-        broadcast({ type: 'state:sync', state });
+        const hotelId = resolveScopedHotelId(req, user);
+        const db = saas.getHotelDb(hotelId);
+        const current = saas.getHotelState(hotelId);
+        const imported = await db.importExcelBuffer(current, req.body);
+        const synced = saas.setHotelStateFromDb(hotelId, imported);
+        broadcastToHotel(hotelId, { type: 'state:sync', state: synced });
+        saas.appendAuditLog({
+          hotelId,
+          actorName: user.name,
+          actorRole: user.role,
+          action: 'EXCEL_DATABASE_RESTORED',
+          entityType: 'backup',
+          entityId: hotelId,
+          summary: `Restored database from Excel (.xlsx) upload`,
+        });
         return res.json({
           ok: true,
-          summary: jsonDb.getSummary(state),
+          summary: db.getSummary(synced),
         });
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Could not read the uploaded Excel file.';
-        return res.status(400).json({ error: message });
+        return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not read Excel file.' });
       }
     }
   );
 
-  // Create a timestamped JSON snapshot backup on the server
   app.post('/api/database/backups', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
     try {
+      const hotelId = resolveScopedHotelId(req, user);
+      const db = saas.getHotelDb(hotelId);
+      const state = saas.getHotelState(hotelId);
       const label = typeof req.body?.label === 'string' ? req.body.label : 'manual';
-      const backup = jsonDb.createBackup(state, label);
+      const backup = db.createBackup(state, label);
       return res.status(201).json({
         backup,
-        summary: jsonDb.getSummary(state),
+        summary: db.getSummary(state),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not create backup.';
-      return res.status(400).json({ error: message });
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not create backup.' });
     }
   });
 
-  // Restore database from a saved JSON snapshot
   app.post('/api/database/backups/:fileName/restore', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['hotel_manager', 'super_admin'])) return;
     try {
-      state = jsonDb.restoreBackup(state, req.params.fileName);
-      broadcast({ type: 'state:sync', state });
+      const hotelId = resolveScopedHotelId(req, user);
+      const db = saas.getHotelDb(hotelId);
+      const current = saas.getHotelState(hotelId);
+      const restored = db.restoreBackup(current, req.params.fileName);
+      const synced = saas.setHotelStateFromDb(hotelId, restored);
+      broadcastToHotel(hotelId, { type: 'state:sync', state: synced });
+      saas.appendAuditLog({
+        hotelId,
+        actorName: user.name,
+        actorRole: user.role,
+        action: 'SNAPSHOT_RESTORED',
+        entityType: 'backup',
+        entityId: req.params.fileName,
+        summary: `Restored workspace from snapshot ${req.params.fileName}`,
+      });
       return res.json({
         ok: true,
-        summary: jsonDb.getSummary(state),
+        summary: db.getSummary(synced),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not restore backup.';
-      return res.status(400).json({ error: message });
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not restore backup.' });
     }
+  });
+
+  // --- SUPER ADMIN & DEVELOPER PLATFORM ROUTES ---
+  app.get('/api/super-admin/overview', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    return res.json(saas.getSuperAdminOverview());
+  });
+
+  app.get('/api/super-admin/hotels/:hotelId/full-data', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    try {
+      return res.json(saas.getHotelFullData(req.params.hotelId));
+    } catch (err) {
+      return res.status(404).json({ error: err instanceof Error ? err.message : 'Hotel not found.' });
+    }
+  });
+
+  app.get('/api/super-admin/users/export-excel', async (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    try {
+      const buffer = await saas.buildUsersExcelBuffer();
+      const fileName = `dineqr-users-directory-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      return res.send(buffer);
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'Could not export Excel file.' });
+    }
+  });
+
+  app.post('/api/super-admin/users/bulk-reset-passwords', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    try {
+      const result = saas.adminBulkResetPasswords({
+        resets: Array.isArray(req.body?.resets) ? req.body.resets : [],
+        actorName: user.name,
+      });
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not issue passwords.' });
+    }
+  });
+
+  app.post('/api/super-admin/users/:userId/reset-password', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    try {
+      const updated = saas.adminResetUserPassword({
+        userId: req.params.userId,
+        newPassword: String(req.body?.newPassword || ''),
+        actorName: user.name,
+      });
+      return res.json({ ok: true, user: updated });
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not reset password.' });
+    }
+  });
+
+  app.post('/api/super-admin/users/:userId/impersonate', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    try {
+      const session = saas.adminImpersonateUser({
+        userId: req.params.userId,
+        actorName: user.name,
+      });
+      return res.json(session);
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not sign in as user.' });
+    }
+  });
+
+  app.post('/api/super-admin/hotels', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    try {
+      const {
+        name = '',
+        city = '',
+        address = '',
+        ownerName = '',
+        phone = '',
+        ownerEmail = '',
+        password = '',
+        plan = 'Growth',
+        trialDays,
+        subscriptionExpiresAt = '',
+        status = 'active',
+      } = req.body || {};
+
+      const parsedPlan: SubscriptionPlan =
+        plan === 'Trial' || plan === 'Starter' || plan === 'Enterprise' ? plan : 'Growth';
+      const parsedTrialDays =
+        trialDays !== undefined && trialDays !== null && trialDays !== ''
+          ? Number(trialDays)
+          : undefined;
+
+      const created = saas.createHotelWorkspace({
+        name: String(name),
+        city: String(city),
+        address: String(address),
+        ownerName: String(ownerName),
+        phone: String(phone),
+        ownerEmail: String(ownerEmail),
+        password: String(password),
+        plan: parsedPlan,
+        trialDays: Number.isFinite(parsedTrialDays) ? parsedTrialDays : undefined,
+        subscriptionExpiresAt: String(subscriptionExpiresAt),
+        status: status === 'suspended' ? 'suspended' : 'active',
+        actorName: user.name,
+      });
+      return res.status(201).json(created);
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not create hotel.' });
+    }
+  });
+
+  app.patch('/api/super-admin/hotels/:hotelId', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    try {
+      const rawPlan = req.body?.plan;
+      const parsedPlan: SubscriptionPlan | undefined =
+        rawPlan === 'Trial' ||
+        rawPlan === 'Starter' ||
+        rawPlan === 'Growth' ||
+        rawPlan === 'Enterprise'
+          ? rawPlan
+          : undefined;
+      const rawDays = req.body?.trialDays;
+      const parsedTrialDays =
+        rawDays !== undefined && rawDays !== null && rawDays !== '' ? Number(rawDays) : undefined;
+
+      const updated = saas.updateHotelSubscription({
+        hotelId: req.params.hotelId,
+        plan: parsedPlan,
+        trialDays: Number.isFinite(parsedTrialDays) ? parsedTrialDays : undefined,
+        subscriptionExpiresAt: req.body?.subscriptionExpiresAt,
+        status: req.body?.status,
+        actorName: user.name,
+      });
+      return res.json(updated);
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Could not update hotel.' });
+    }
+  });
+
+  app.post('/api/super-admin/backup-all', (req, res) => {
+    const user = requireAuth(req, res);
+    if (!user || !requireRole(user, res, ['super_admin'])) return;
+    const backup = saas.triggerGlobalBackup(user.name);
+    return res.status(201).json({ backup, overview: saas.getSuperAdminOverview() });
   });
 
   // Vite middleware in dev, static dist in production

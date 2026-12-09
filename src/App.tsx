@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeft,
   BarChart3,
   Bell,
   BellRing,
@@ -9,6 +11,7 @@ import {
   Database,
   LayoutGrid,
   Lock,
+  LogOut,
   Menu,
   MessageCircle,
   Percent,
@@ -17,8 +20,8 @@ import {
   ReceiptText,
   Search,
   Settings,
+  ShieldCheck,
   ShoppingBag,
-  Smartphone,
   Tablet,
   UserCircle2,
   Users,
@@ -29,14 +32,25 @@ import {
 } from 'lucide-react';
 import { useGoogleSheetsSync } from './hooks/useGoogleSheetsSync';
 import { usePosStore } from './hooks/usePosStore';
+import {
+  apiRequest,
+  getAuthToken,
+  onUnauthorized,
+  setActiveHotelHeader,
+  setAuthToken,
+} from './services/apiClient';
 import { playOrderBell } from './utils/sound';
-import type { AppViewMode, Bill, Order, TableEntity } from './types';
+import type { AppViewMode, AuthUser, Bill, Order, TableEntity, UserRole } from './types';
 import { BillModal } from './components/BillModal';
 import { CustomerMenuView } from './components/CustomerMenuView';
+import { DataSafetyView } from './components/DataSafetyView';
 import { JsonDatabaseView } from './components/JsonDatabaseView';
+import { type AuthSessionResponse, LoginScreen } from './components/LoginScreen';
 import { MasterQrModal } from './components/MasterQrModal';
+import { SuperAdminDashboard } from './components/SuperAdminDashboard';
 import { TableOrdersDrawer } from './components/TableOrdersDrawer';
 import { TableQrModal } from './components/TableQrModal';
+import { ToastContainer, useToasts } from './components/ToastContainer';
 import {
   AccountSettingsView,
   AnalyticsView,
@@ -62,46 +76,70 @@ type NavSection =
   | 'offers'
   | 'customers'
   | 'qr'
+  | 'safety'
   | 'database'
   | 'account';
+
+type NavGroup = 'Daily POS' | 'Manage Hotel' | 'Data & Settings';
 
 interface NavItem {
   id: NavSection;
   label: string;
+  group: NavGroup;
   icon: typeof LayoutGrid;
   managerAllowed: boolean;
+  roles: UserRole[];
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'menu', label: 'Menu Management', icon: UtensilsCrossed, managerAllowed: false },
-  { id: 'tables', label: 'Tables', icon: LayoutGrid, managerAllowed: true },
-  { id: 'messages', label: 'Messages', icon: MessageCircle, managerAllowed: true },
-  { id: 'analytics', label: 'Analytics', icon: BarChart3, managerAllowed: false },
-  { id: 'operations', label: 'Operations', icon: ChefHat, managerAllowed: true },
-  { id: 'staff', label: 'Staff', icon: Users, managerAllowed: false },
-  { id: 'attendance', label: 'Attendance', icon: CalendarCheck, managerAllowed: true },
-  { id: 'payments', label: 'Payment', icon: CreditCard, managerAllowed: true },
-  { id: 'offers', label: 'Offers', icon: Percent, managerAllowed: false },
-  { id: 'customers', label: 'Customers', icon: UserCircle2, managerAllowed: false },
-  { id: 'qr', label: 'QR Code', icon: QrCode, managerAllowed: true },
-  { id: 'database', label: 'JSON Database', icon: Database, managerAllowed: false },
-  { id: 'account', label: 'Account', icon: Settings, managerAllowed: false },
+  { id: 'tables', label: 'Tables & Billing', group: 'Daily POS', icon: LayoutGrid, managerAllowed: true, roles: ['super_admin', 'hotel_manager', 'staff'] },
+  { id: 'operations', label: 'Kitchen Queue', group: 'Daily POS', icon: ChefHat, managerAllowed: true, roles: ['super_admin', 'hotel_manager', 'staff'] },
+  { id: 'messages', label: 'Guest Messages', group: 'Daily POS', icon: MessageCircle, managerAllowed: true, roles: ['super_admin', 'hotel_manager', 'staff'] },
+  { id: 'payments', label: 'Bills & Payments', group: 'Daily POS', icon: CreditCard, managerAllowed: true, roles: ['super_admin', 'hotel_manager'] },
+
+  { id: 'menu', label: 'Menu Items', group: 'Manage Hotel', icon: UtensilsCrossed, managerAllowed: false, roles: ['super_admin', 'hotel_manager'] },
+  { id: 'qr', label: 'QR Standees', group: 'Manage Hotel', icon: QrCode, managerAllowed: true, roles: ['super_admin', 'hotel_manager'] },
+  { id: 'analytics', label: 'Sales Reports', group: 'Manage Hotel', icon: BarChart3, managerAllowed: false, roles: ['super_admin', 'hotel_manager'] },
+  { id: 'customers', label: 'Customers', group: 'Manage Hotel', icon: UserCircle2, managerAllowed: false, roles: ['super_admin', 'hotel_manager'] },
+  { id: 'offers', label: 'Offers & Coupons', group: 'Manage Hotel', icon: Percent, managerAllowed: false, roles: ['super_admin', 'hotel_manager'] },
+  { id: 'staff', label: 'Staff List', group: 'Manage Hotel', icon: Users, managerAllowed: false, roles: ['super_admin', 'hotel_manager'] },
+  { id: 'attendance', label: 'Attendance', group: 'Manage Hotel', icon: CalendarCheck, managerAllowed: true, roles: ['super_admin', 'hotel_manager', 'staff'] },
+
+  { id: 'safety', label: 'Backups & Audit Log', group: 'Data & Settings', icon: ShieldCheck, managerAllowed: true, roles: ['super_admin', 'hotel_manager'] },
+  { id: 'database', label: 'JSON / Excel Data', group: 'Data & Settings', icon: Database, managerAllowed: false, roles: ['super_admin', 'hotel_manager'] },
+  { id: 'account', label: 'Hotel Settings', group: 'Data & Settings', icon: Settings, managerAllowed: false, roles: ['super_admin', 'hotel_manager'] },
 ];
+
+const NAV_GROUPS: NavGroup[] = ['Daily POS', 'Manage Hotel', 'Data & Settings'];
 
 function getInitialRouteFromUrl(): {
   mode: AppViewMode;
   standaloneMenu: boolean;
   standaloneDatabase: boolean;
   tableId: string;
+  hotelId: string;
 } {
   if (typeof window === 'undefined') {
-    return { mode: 'owner', standaloneMenu: false, standaloneDatabase: false, tableId: 'table-1' };
+    return {
+      mode: 'owner',
+      standaloneMenu: false,
+      standaloneDatabase: false,
+      tableId: 'table-1',
+      hotelId: 'hotel-annpurna',
+    };
   }
   const pathname = window.location.pathname.replace(/\/+$/, '');
-  if (pathname === '/database') {
-    return { mode: 'owner', standaloneMenu: false, standaloneDatabase: true, tableId: 'table-1' };
-  }
   const params = new URLSearchParams(window.location.search);
+  const hotelParam = params.get('hotel') || 'hotel-annpurna';
+  if (pathname === '/database') {
+    return {
+      mode: 'owner',
+      standaloneMenu: false,
+      standaloneDatabase: true,
+      tableId: 'table-1',
+      hotelId: hotelParam,
+    };
+  }
   const modeParam = params.get('mode');
   const tableParam = params.get('table');
   if (modeParam === 'menu') {
@@ -110,6 +148,7 @@ function getInitialRouteFromUrl(): {
       standaloneMenu: true,
       standaloneDatabase: false,
       tableId: tableParam || 'table-1',
+      hotelId: hotelParam,
     };
   }
   if (modeParam === 'manager') {
@@ -118,13 +157,29 @@ function getInitialRouteFromUrl(): {
       standaloneMenu: false,
       standaloneDatabase: false,
       tableId: tableParam || 'table-1',
+      hotelId: hotelParam,
     };
   }
-  return { mode: 'owner', standaloneMenu: false, standaloneDatabase: false, tableId: tableParam || 'table-1' };
+  return {
+    mode: 'owner',
+    standaloneMenu: false,
+    standaloneDatabase: false,
+    tableId: tableParam || 'table-1',
+    hotelId: hotelParam,
+  };
 }
 
 export default function App() {
   const initialRoute = useMemo(() => getInitialRouteFromUrl(), []);
+  const { toasts, pushToast, dismissToast } = useToasts();
+
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [inspectedHotelId, setInspectedHotelId] = useState<string | null>(null);
+  const [savedAdminSession, setSavedAdminSession] = useState<{
+    token: string;
+    user: AuthUser;
+  } | null>(null);
+
   const [viewMode, setViewMode] = useState<AppViewMode>(initialRoute.mode);
   const [standaloneMenu, setStandaloneMenu] = useState<boolean>(initialRoute.standaloneMenu);
   const [standaloneDatabase, setStandaloneDatabase] = useState<boolean>(
@@ -149,6 +204,17 @@ export default function App() {
     orders: Order[];
     existingBill?: Bill | null;
   } | null>(null);
+
+  useEffect(() => {
+    onUnauthorized(() => {
+      setAuthToken(null);
+      setActiveHotelHeader(null);
+      setAuthUser(null);
+      setInspectedHotelId(null);
+      setSavedAdminSession(null);
+    });
+    return () => onUnauthorized(null);
+  }, []);
 
   useEffect(() => {
     fetch('/api/app-url')
@@ -184,10 +250,65 @@ export default function App() {
   const [takeawayCart, setTakeawayCart] = useState<Record<string, number>>({});
   const [submittingTakeaway, setSubmittingTakeaway] = useState(false);
 
-  const store = usePosStore(soundEnabled, viewMode !== 'customer');
+  const isPublicMenu = standaloneMenu && viewMode === 'customer';
+  const activeHotelId = isPublicMenu
+    ? initialRoute.hotelId
+    : authUser?.role === 'super_admin'
+      ? inspectedHotelId || initialRoute.hotelId
+      : authUser?.hotelId || initialRoute.hotelId;
+  const posEnabled =
+    isPublicMenu ||
+    Boolean(authUser && (authUser.role !== 'super_admin' || inspectedHotelId));
+
+  useEffect(() => {
+    if (authUser?.role === 'super_admin' && inspectedHotelId) {
+      setActiveHotelHeader(inspectedHotelId);
+    } else {
+      setActiveHotelHeader(null);
+    }
+  }, [authUser, inspectedHotelId]);
+
+  const store = usePosStore(soundEnabled, viewMode !== 'customer', {
+    hotelId: activeHotelId,
+    isPublicMenu,
+    enabled: posEnabled,
+    onToast: pushToast,
+  });
   const sheetsSync = useGoogleSheetsSync(store.state);
 
   const { state, loading } = store;
+
+  const handleLoginSuccess = (session: AuthSessionResponse) => {
+    setAuthToken(session.token);
+    setAuthUser(session.user);
+    setInspectedHotelId(null);
+    setSelectedTableId(null);
+    setBillingTarget(null);
+    setActiveHotelHeader(null);
+    if (session.user.role === 'staff') {
+      setViewMode('manager');
+      setActiveNav('operations');
+    } else {
+      setViewMode('owner');
+      setActiveNav(initialRoute.standaloneDatabase ? 'database' : 'tables');
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore signout error
+    }
+    setAuthToken(null);
+    setActiveHotelHeader(null);
+    setAuthUser(null);
+    setInspectedHotelId(null);
+    setSavedAdminSession(null);
+    setSelectedTableId(null);
+    setBillingTarget(null);
+    pushToast('info', 'Signed out');
+  };
 
   // Handle switching between Owner, Manager, and Customer QR Menu preview
   const handleSwitchMode = (next: AppViewMode, tableId?: string) => {
@@ -200,6 +321,83 @@ export default function App() {
     }
   };
 
+  // 1. Public Guest QR Menu Gate (no login required, strictly hotel_id scoped)
+  if (isPublicMenu) {
+    if (loading || !state) {
+      return (
+        <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center">
+          <div className="text-center space-y-2">
+            <div className="w-10 h-10 rounded-xl bg-orange-600 text-white font-display font-extrabold flex items-center justify-center mx-auto">
+              QR
+            </div>
+            <p className="text-sm font-medium text-slate-600">Loading digital menu…</p>
+          </div>
+          <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        </div>
+      );
+    }
+    return (
+      <>
+        <CustomerMenuView
+          state={state}
+          selectedTableId={customerTableId}
+          onSelectTable={setCustomerTableId}
+          standaloneMode={standaloneMenu}
+          subscriptionBlocked={store.subscriptionBlocked}
+          subscriptionMessage={store.subscriptionMessage}
+          clientNotifications={store.clientNotifications}
+          onDismissNotification={store.dismissClientNotification}
+          onPlaceOrder={store.placeOrder}
+          onNotifyScanned={store.notifyTableScanned}
+          onSendMessage={store.sendGuestMessage}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  // 2. Authentication Gate for Admin / Manager / Staff
+  if (!authUser) {
+    return (
+      <>
+        <LoginScreen onLoginSuccess={handleLoginSuccess} onToast={pushToast} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  // 3. Super Admin Platform Dashboard (unless inspecting a specific hotel's POS)
+  if (authUser.role === 'super_admin' && !inspectedHotelId) {
+    return (
+      <>
+        <SuperAdminDashboard
+          user={authUser}
+          onInspectHotel={(hotelId) => {
+            setInspectedHotelId(hotelId);
+            setActiveHotelHeader(hotelId);
+            setActiveNav('tables');
+            setViewMode('owner');
+          }}
+          onImpersonateUser={(session) => {
+            const adminToken = getAuthToken();
+            if (adminToken && authUser.role === 'super_admin') {
+              setSavedAdminSession({ token: adminToken, user: authUser });
+            }
+            handleLoginSuccess(session);
+            pushToast(
+              'success',
+              `Signed in as ${session.user.name}`,
+              `${session.user.email} (${session.user.role === 'hotel_manager' ? 'Hotel Owner' : 'Staff'})`
+            );
+          }}
+          onLogout={handleLogout}
+          onToast={pushToast}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
   if (loading || !state) {
     return (
       <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center">
@@ -207,55 +405,68 @@ export default function App() {
           <div className="w-10 h-10 rounded-xl bg-orange-600 text-white font-display font-extrabold flex items-center justify-center mx-auto">
             QR
           </div>
-          <p className="text-sm font-medium text-slate-600">Loading restaurant workspace…</p>
+          <p className="text-sm font-medium text-slate-600">Loading hotel POS workspace…</p>
         </div>
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>
     );
   }
 
-  // Render full Customer Digital QR Menu when scanned on phone or previewed
+  // Render preview Customer Digital QR Menu when previewed from POS switcher
   if (viewMode === 'customer') {
     return (
-      <CustomerMenuView
-        state={state}
-        selectedTableId={customerTableId}
-        onSelectTable={setCustomerTableId}
-        standaloneMode={standaloneMenu}
-        onExitPreview={() => handleSwitchMode('owner')}
-        clientNotifications={store.clientNotifications}
-        onDismissNotification={store.dismissClientNotification}
-        onPlaceOrder={store.placeOrder}
-        onNotifyScanned={store.notifyTableScanned}
-        onSendMessage={store.sendGuestMessage}
-      />
+      <>
+        <CustomerMenuView
+          state={state}
+          selectedTableId={customerTableId}
+          onSelectTable={setCustomerTableId}
+          standaloneMode={false}
+          subscriptionBlocked={store.subscriptionBlocked}
+          subscriptionMessage={store.subscriptionMessage}
+          onExitPreview={() => handleSwitchMode(authUser.role === 'staff' ? 'manager' : 'owner')}
+          clientNotifications={store.clientNotifications}
+          onDismissNotification={store.dismissClientNotification}
+          onPlaceOrder={store.placeOrder}
+          onNotifyScanned={store.notifyTableScanned}
+          onSendMessage={store.sendGuestMessage}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
     );
   }
 
   // Render full-window /database view when user navigates directly to /database
-  if (standaloneDatabase) {
+  if (standaloneDatabase && authUser.role !== 'staff') {
     return (
-      <JsonDatabaseView
-        state={state}
-        sheetsSync={sheetsSync}
-        standaloneWindow
-        onExitStandalone={() => {
-          setStandaloneDatabase(false);
-          setActiveNav('tables');
-          window.history.pushState({}, '', '/');
-        }}
-        onFetchSummary={store.getDatabaseSummary}
-        onUpdateCollection={store.updateJsonCollection}
-        onImportDatabase={store.importJsonDatabase}
-        onImportExcel={store.importExcelDatabase}
-        onCreateBackup={store.createJsonBackup}
-        onRestoreBackup={store.restoreJsonBackup}
-        onUpdateSettings={store.updateSettings}
-      />
+      <>
+        <JsonDatabaseView
+          state={state}
+          sheetsSync={sheetsSync}
+          standaloneWindow
+          onExitStandalone={() => {
+            setStandaloneDatabase(false);
+            setActiveNav('tables');
+            window.history.pushState({}, '', '/');
+          }}
+          onFetchSummary={store.getDatabaseSummary}
+          onUpdateCollection={store.updateJsonCollection}
+          onImportDatabase={store.importJsonDatabase}
+          onImportExcel={store.importExcelDatabase}
+          onCreateBackup={store.createJsonBackup}
+          onRestoreBackup={store.restoreJsonBackup}
+          onUpdateSettings={store.updateSettings}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
     );
   }
 
-  const visibleNavItems =
-    viewMode === 'manager' ? NAV_ITEMS.filter((i) => i.managerAllowed) : NAV_ITEMS;
+  const isStaffUser = authUser.role === 'staff';
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (!item.roles.includes(authUser.role)) return false;
+    if (!isStaffUser && viewMode === 'manager') return item.managerAllowed;
+    return true;
+  });
 
   const diningTables = state.tables.filter((t) => t.zone === 'dining');
   const loungeTables = state.tables.filter((t) => t.zone === 'lounge');
@@ -365,62 +576,90 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeNav === item.id;
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+          {NAV_GROUPS.map((group) => {
+            const items = visibleNavItems.filter((item) => item.group === group);
+            if (items.length === 0) return null;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveNav(item.id);
-                  setMobileSidebarOpen(false);
-                  if (item.id === 'database') {
-                    window.history.pushState({}, '', '/database');
-                  } else if (window.location.pathname === '/database') {
-                    window.history.pushState({}, '', '/');
-                  }
-                }}
-                className={`w-full h-10 px-3.5 rounded-xl flex items-center justify-between text-sm font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-orange-600 text-white shadow-xs'
-                    : 'text-slate-300 hover:bg-white/8 hover:text-white'
-                }`}
-              >
-                <span className="flex items-center gap-3 truncate">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.id === 'tables' && newOrderCount > 0 && (
-                  <span
-                    className={`font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
-                      active ? 'bg-white/20 text-white' : 'bg-blue-600 text-white'
-                    }`}
-                  >
-                    {newOrderCount}
-                  </span>
-                )}
-                {item.id === 'messages' && unreadMessagesCount > 0 && (
-                  <span
-                    className={`font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
-                      active ? 'bg-white/20 text-white' : 'bg-emerald-600 text-white'
-                    }`}
-                  >
-                    {unreadMessagesCount}
-                  </span>
-                )}
-              </button>
+              <div key={group} className="space-y-1">
+                <div className="px-3 text-[11px] font-semibold text-slate-500">
+                  {group}
+                </div>
+                {items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeNav === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveNav(item.id);
+                        setMobileSidebarOpen(false);
+                        if (item.id === 'database') {
+                          window.history.pushState({}, '', '/database');
+                        } else if (window.location.pathname === '/database') {
+                          window.history.pushState({}, '', '/');
+                        }
+                      }}
+                      className={`w-full h-9 px-3 rounded-xl flex items-center justify-between text-xs font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-orange-600 text-white shadow-xs'
+                          : 'text-slate-300 hover:bg-white/8 hover:text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.id === 'tables' && newOrderCount > 0 && (
+                        <span
+                          className={`font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
+                            active ? 'bg-white/20 text-white' : 'bg-blue-600 text-white'
+                          }`}
+                        >
+                          {newOrderCount}
+                        </span>
+                      )}
+                      {item.id === 'messages' && unreadMessagesCount > 0 && (
+                        <span
+                          className={`font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
+                            active ? 'bg-white/20 text-white' : 'bg-emerald-600 text-white'
+                          }`}
+                        >
+                          {unreadMessagesCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
 
-        {/* Bottom Profile Summary */}
-        <div className="p-4 border-t border-white/10 shrink-0">
-          <div className="text-xs font-semibold text-white truncate">{state.settings.name}</div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            {viewMode === 'owner' ? 'Owner Console' : 'Manager Tablet View'}
+        {/* Bottom Profile Summary + Sign Out */}
+        <div className="p-4 border-t border-white/10 shrink-0 space-y-2.5">
+          <div>
+            <div className="text-xs font-semibold text-white truncate">{authUser.name}</div>
+            <div className="text-[11px] text-slate-400 truncate">
+              {state.settings.name} ·{' '}
+              {authUser.role === 'super_admin'
+                ? 'Super Admin'
+                : authUser.role === 'staff'
+                  ? 'Kitchen / Staff'
+                  : viewMode === 'manager'
+                    ? 'Manager View'
+                    : 'Hotel Owner'}
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full h-8 px-3 rounded-lg bg-white/8 hover:bg-white/15 text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
         </div>
       </aside>
 
@@ -452,48 +691,54 @@ export default function App() {
           </div>
 
           {/* Center: Bill / Customer Search */}
-          <div className="relative hidden md:block w-full max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-              placeholder="Search bill # / customer / phone"
-              className="w-full h-9 pl-10 pr-4 rounded-xl bg-slate-100/80 border border-transparent focus:bg-white focus:border-slate-300 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
-            />
-            {globalSearch.trim() && (
-              <div className="absolute left-0 right-0 top-11 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden z-40">
-                {searchResults.length === 0 ? (
-                  <div className="px-4 py-3 text-xs text-slate-500">No matching bills found</div>
-                ) : (
-                  searchResults.slice(0, 5).map((bill) => (
-                    <button
-                      key={bill.id}
-                      type="button"
-                      onClick={() => {
-                        setGlobalSearch('');
-                        setBillingTarget({ table: null, orders: [], existingBill: bill });
-                      }}
-                      className="w-full px-4 py-2.5 text-left hover:bg-slate-50 flex items-center justify-between border-b border-slate-100 last:border-b-0 cursor-pointer"
-                    >
-                      <div>
-                        <div className="text-xs font-bold text-slate-900">
-                          {bill.billNumber} · {bill.customerName}
+          {!isStaffUser ? (
+            <div className="relative hidden md:block w-full max-w-sm">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                placeholder="Search bill # / customer / phone"
+                className="w-full h-9 pl-10 pr-4 rounded-xl bg-slate-100/80 border border-transparent focus:bg-white focus:border-slate-300 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              />
+              {globalSearch.trim() && (
+                <div className="absolute left-0 right-0 top-11 bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden z-40">
+                  {searchResults.length === 0 ? (
+                    <div className="px-4 py-3 text-xs text-slate-500">No matching bills found</div>
+                  ) : (
+                    searchResults.slice(0, 5).map((bill) => (
+                      <button
+                        key={bill.id}
+                        type="button"
+                        onClick={() => {
+                          setGlobalSearch('');
+                          setBillingTarget({ table: null, orders: [], existingBill: bill });
+                        }}
+                        className="w-full px-4 py-2.5 text-left hover:bg-slate-50 flex items-center justify-between border-b border-slate-100 last:border-b-0 cursor-pointer"
+                      >
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">
+                            {bill.billNumber} · {bill.customerName}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {bill.tableName} · {bill.paymentMethod}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {bill.tableName} · {bill.paymentMethod}
-                        </div>
-                      </div>
-                      <span className="font-mono-num text-xs font-bold text-slate-900">
-                        {state.settings.currencySymbol}
-                        {bill.grandTotal}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
+                        <span className="font-mono-num text-xs font-bold text-slate-900">
+                          {state.settings.currencySymbol}
+                          {bill.grandTotal}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="hidden md:block text-xs font-semibold text-slate-500">
+              Kitchen &amp; Floor Operations Mode
+            </div>
+          )}
 
           {/* Right: Order Bell Control + Master All-in-One Website QR Code */}
           <div className="flex items-center gap-2 shrink-0">
@@ -537,43 +782,95 @@ export default function App() {
           </div>
         </header>
 
-        {/* Workspace Toolbar: Multi-Device Role Switcher (Owner Laptop / Manager Tablet / Customer Phone) */}
-        <div className="bg-white/70 border-b border-slate-200/80 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+        {/* Super Admin / Developer Inspection or User-Login Preview Banner */}
+        {((authUser.role === 'super_admin' && inspectedHotelId) || savedAdminSession) && (
+          <div className="bg-[#15181F] text-white px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span>
+              {savedAdminSession ? (
+                <>
+                  Admin Signed In As: <strong>{authUser.name}</strong>{' '}
+                  <span className="font-mono-num text-slate-300">({authUser.email})</span>
+                </>
+              ) : (
+                <>
+                  Viewing Restaurant POS: <strong>{state.settings.name}</strong>{' '}
+                  <span className="font-mono-num text-slate-400">({inspectedHotelId})</span>
+                </>
+              )}
+            </span>
             <button
               type="button"
-              onClick={() => handleSwitchMode('owner')}
+              onClick={async () => {
+                if (savedAdminSession) {
+                  try {
+                    await apiRequest('/api/auth/logout', { method: 'POST' });
+                  } catch {
+                    // ignore token revoke failure
+                  }
+                  setAuthToken(savedAdminSession.token);
+                  setAuthUser(savedAdminSession.user);
+                  setSavedAdminSession(null);
+                  setActiveHotelHeader(null);
+                  setInspectedHotelId(null);
+                  setSelectedTableId(null);
+                  setBillingTarget(null);
+                  pushToast('info', 'Returned to Developer Console');
+                  return;
+                }
+                setInspectedHotelId(null);
+                setActiveHotelHeader(null);
+              }}
+              className="h-7 px-3 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Developer Console
+            </button>
+          </div>
+        )}
+
+        {/* Quick Action Strip: Jump straight to Tables, Kitchen, or Guest QR Menu */}
+        <div className="bg-white/80 border-b border-slate-200/80 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode(isStaffUser ? 'manager' : 'owner');
+                setActiveNav('tables');
+              }}
               className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                viewMode === 'owner'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                activeNav === 'tables'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
-              Owner Dashboard
+              Tables &amp; Billing
             </button>
             <button
               type="button"
-              onClick={() => handleSwitchMode('manager')}
+              onClick={() => {
+                setViewMode(isStaffUser ? 'manager' : 'owner');
+                setActiveNav('operations');
+              }}
               className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                viewMode === 'manager'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                activeNav === 'operations'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
               <Tablet className="w-3.5 h-3.5" />
-              Manager&apos;s Dashboard
+              Kitchen Queue
             </button>
             <button
               type="button"
               onClick={() => handleSwitchMode('customer', 'table-1')}
-              className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer whitespace-nowrap"
+              className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <QrCode className="w-3.5 h-3.5" />
-              Scan QR Menu
+              <QrCode className="w-3.5 h-3.5 text-orange-600" />
+              Preview Guest QR Menu
             </button>
           </div>
 
-          <div className="text-xs text-slate-500 flex items-center gap-2">
+          <div className="text-xs text-slate-500 flex items-center gap-2 tabular-nums">
             <span>Table 1 PIN:</span>
             <span className="font-mono-num font-bold text-slate-900">
               {state.tables.find((t) => t.id === 'table-1')?.pin || 'Locked'}
@@ -584,6 +881,36 @@ export default function App() {
             </span>
           </div>
         </div>
+
+        {/* Subscription Status / Trial & Renewal Alert Banner */}
+        {state.tenant &&
+          (state.tenant.subscriptionStatus !== 'active' || state.tenant.plan === 'Trial') && (
+            <div
+              className={`px-4 sm:px-6 py-2.5 border-b text-xs flex flex-wrap items-center justify-between gap-3 ${
+                state.tenant.subscriptionStatus === 'expiring_soon'
+                  ? 'bg-amber-50 border-amber-200 text-amber-950'
+                  : state.tenant.subscriptionStatus === 'active' && state.tenant.plan === 'Trial'
+                    ? 'bg-slate-100 border-slate-200 text-slate-800'
+                    : 'bg-red-50 border-red-200 text-red-900'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  {state.tenant.subscriptionStatus === 'expiring_soon'
+                    ? `${state.tenant.plan === 'Trial' ? 'Trial Ending Soon' : 'Subscription Renewal Alert'}: Your ${state.tenant.plan} plan expires in ${state.tenant.daysRemaining} day(s). Renew soon to avoid QR ordering interruption.`
+                    : state.tenant.subscriptionStatus === 'active' && state.tenant.plan === 'Trial'
+                      ? `Free Trial Active: ${state.tenant.daysRemaining} day(s) remaining on your trial access.`
+                      : state.tenant.subscriptionStatus === 'suspended'
+                        ? `Account Suspended: Guest QR ordering is paused for ${state.settings.name}. Contact your platform administrator to reactivate.`
+                        : `Subscription Expired: Please renew your ${state.tenant.plan} plan to restore live Guest QR ordering.`}
+                </span>
+              </div>
+              <span className="font-mono-num font-bold">
+                Plan: {state.tenant.plan}
+              </span>
+            </div>
+          )}
 
         {/* Live Incoming Order & Message Notification Banners (Real-time WebSocket Toast) */}
         {store.alerts.length > 0 && (
@@ -674,7 +1001,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  {viewMode === 'owner' && floorMode === 'dine_in' && (
+                  {!isStaffUser && viewMode === 'owner' && floorMode === 'dine_in' && (
                     <button
                       type="button"
                       onClick={() => setShowAddTable((v) => !v)}
@@ -771,7 +1098,7 @@ export default function App() {
                               </div>
                             </div>
 
-                            {(isNew || isOccupied) && (
+                            {!isStaffUser && (isNew || isOccupied) && (
                               <button
                                 type="button"
                                 title="Release table session"
@@ -842,7 +1169,7 @@ export default function App() {
                                 <QrCode className="w-3.5 h-3.5" />
                                 <span>QR</span>
                               </button>
-                              {(isNew || isOccupied) && (
+                              {!isStaffUser && (isNew || isOccupied) && (
                                 <button
                                   type="button"
                                   title="Show Bill & UPI QR"
@@ -1000,7 +1327,7 @@ export default function App() {
                     </div>
                     <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl max-h-80 overflow-y-auto">
                       {state.menu
-                        .filter((m) => m.inStock)
+                        .filter((m) => !m.deleted && m.inStock)
                         .map((item) => {
                           const qty = takeawayCart[item.id] || 0;
                           return (
@@ -1127,6 +1454,8 @@ export default function App() {
               state={state}
               mode={activeNav}
               onAddStaff={store.addStaff}
+              onUpdateStaff={!isStaffUser ? store.updateStaff : undefined}
+              onDeleteStaff={!isStaffUser ? store.deleteStaff : undefined}
               onToggleAttendance={store.toggleAttendance}
             />
           )}
@@ -1135,6 +1464,7 @@ export default function App() {
             <PaymentsView
               state={state}
               onInspectBill={(bill) => setBillingTarget({ table: null, orders: [], existingBill: bill })}
+              onVoidBill={!isStaffUser ? store.voidBill : undefined}
             />
           )}
 
@@ -1167,6 +1497,20 @@ export default function App() {
               onStartTable={store.startTable}
               onUpdateSettings={store.updateSettings}
               onOpenMasterQr={() => setShowMasterQr(true)}
+              onOpenAccountSettings={
+                viewMode === 'owner' ? () => setActiveNav('account') : undefined
+              }
+            />
+          )}
+
+          {activeNav === 'safety' && (
+            <DataSafetyView
+              state={state}
+              connected={store.connected}
+              onFetchSafety={store.getSafetySummary}
+              onTriggerBackup={store.triggerHotelBackup}
+              onOpenDatabaseConsole={() => setActiveNav('database')}
+              onToast={pushToast}
             />
           )}
 
@@ -1198,13 +1542,20 @@ export default function App() {
       {selectedTable && (
         <TableOrdersDrawer
           table={selectedTable}
+          tables={state.tables}
           orders={activeOrdersByTable(selectedTable.id)}
           menu={state.menu}
           settings={state.settings}
+          canChangeTable={authUser.role === 'hotel_manager' || authUser.role === 'super_admin'}
           onClose={() => setSelectedTableId(null)}
           onRegeneratePin={store.regeneratePin}
           onAcknowledge={store.acknowledgeTable}
           onCloseSession={store.closeTable}
+          onTransferTable={async (sourceId, targetId) => {
+            const moved = await store.transferTable(sourceId, targetId);
+            setSelectedTableId(moved.id);
+            return moved;
+          }}
           onUpdateOrderStatus={store.updateOrderStatus}
           onWaiterAddOrder={store.placeOrder}
           onOpenBill={() => handleOpenTableBill(selectedTable)}
@@ -1254,6 +1605,8 @@ export default function App() {
           onSettle={store.settleBill}
         />
       )}
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

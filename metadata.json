@@ -1,7 +1,7 @@
 {
   "name": "DineQR — Restaurant POS & QR Ordering",
   "description": "Real-time restaurant owner & manager POS dashboard with table-PIN secured digital QR menu ordering and dynamic UPI payment receipt printing.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["geolocation"],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]

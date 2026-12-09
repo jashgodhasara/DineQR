@@ -48,7 +48,8 @@ export function buildTableQrPayload(params: {
       /\/+$/,
       ''
     );
-  const url = `${origin}/?mode=menu&table=${encodeURIComponent(table.id)}`;
+  const hotelParam = settings.hotelId ? `&hotel=${encodeURIComponent(settings.hotelId)}` : '';
+  const url = `${origin}/?mode=menu${hotelParam}&table=${encodeURIComponent(table.id)}`;
   return {
     qrValue: url,
     previewMessage: `Automatically opens this website's Digital Menu for ${table.name} on mobile and sends live scan & order alerts to your dashboard.`,
